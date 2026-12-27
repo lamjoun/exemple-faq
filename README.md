@@ -51,36 +51,25 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 
 ## Architecture
 
+> **Lire les schémas** : sur GitHub, chaque schéma s'affiche dans sa zone avec des
+> contrôles de zoom et de déplacement (survoler le schéma, puis **Open dialog** pour
+> l'ouvrir en plein écran). Les schémas sont volontairement **verticaux et compacts**
+> pour rester lisibles à leur taille native, sans réduction automatique.
+
 ```mermaid
-%%{init: {"theme": "forest", "themeVariables": {"fontSize": "16px"}, "flowchart": {"useMaxWidth": false, "htmlLabels": true, "nodeSpacing": 40, "rankSpacing": 60, "padding": 14}}}%%
-flowchart LR
-    subgraph NAV["Navigateur"]
-        PAGE["page.tsx<br/>Discussion + PanneauSources"]
-        UI["sources.tsx<br/>ajout URL · upload · suppression"]
-        CHAT["page/chat/<br/>brique-chat v0.2.0 (copie)"]
-        PAGE --- CHAT
-        PAGE --- UI
-    end
-
-    subgraph NEXT["Next.js (port 3000)"]
-        ROUTE["/api/agent/[moteur]<br/>creerRoute"]
-    end
-
-    subgraph PY["Agent FastAPI (port 8080)"]
-        AGUI["POST /invocations/api<br/>AG-UI · SSE"]
-        ADK["Agent ADK<br/>deepseek-flash + LiteLLM"]
-        OUTILS["chercher_faq<br/>chercher_documents<br/>lister_sources"]
-        SOURCES["/sites · /documents · /sources<br/>/ping"]
-        MOTEUR["Moteur BM25<br/>sites + documents"]
-        ETAT[("data/etat.json<br/>hors Git")]
-    end
-
-    CHAT -->|"POST /api/agent/api"| ROUTE
-    ROUTE -->|"POST /invocations/api"| AGUI
-    AGUI --> ADK --> OUTILS --> MOTEUR
-    UI -->|"GET/POST/DELETE<br/>NEXT_PUBLIC_AGENT_URL"| SOURCES
-    SOURCES --> MOTEUR
+%%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
+flowchart TB
+    NAV["<b>Navigateur</b><br/>page.tsx : Discussion<br/>+ PanneauSources<br/>page/chat : brique-chat (copie)<br/>sources.tsx : URL · import · ×"]
+    ROUTE["<b>Next.js :3000</b><br/>/api/agent/[moteur] · creerRoute"]
+    AGUI["<b>Agent FastAPI :8080</b><br/>/invocations/api · AG-UI · SSE"]
+    ADK["Agent ADK<br/>deepseek-flash + LiteLLM"]
+    OUTILS["Outils ADK<br/>chercher_faq · chercher_documents<br/>lister_sources"]
+    MOTEUR["Moteur BM25 + API REST<br/>/sites · /documents · /sources · /ping"]
+    ETAT[("data/etat.json<br/>hors Git")]
+    NAV -->|"chat : POST /api/agent/api"| ROUTE
+    ROUTE -->|"AG-UI · SSE"| AGUI --> ADK --> OUTILS --> MOTEUR
     MOTEUR <--> ETAT
+    NAV -.->|"sources : REST"| MOTEUR
 ```
 
 Deux flux distincts :
@@ -93,66 +82,35 @@ Deux flux distincts :
 ### Cycle d'une question
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Utilisateur
-    participant D as Discussion (brique)
-    participant R as /api/agent/api (creerRoute)
-    participant A as Agent AG-UI (/invocations/api)
-    participant T as Outils ADK
-    participant M as Moteur BM25
-    U->>D: clic sur une question ou saisie
-    D->>R: POST message (+ préfixe de source éventuel)
-    R->>A: relais AG-UI en streaming
-    A->>T: chercher_faq / chercher_documents
-    T->>M: recherche lexicale (limitée à la source si fournie)
-    M-->>T: extraits + scores + noms des sources
-    T-->>A: extraits cités
-    A-->>R: TEXT_MESSAGE_CONTENT (réponse + citation)
-    R-->>D: flux SSE relayé
-    D-->>U: réponse affichée, citations en pastilles
+%%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
+flowchart TB
+    U["1. Utilisateur<br/>clic suggestion ou saisie"] --> D["2. Discussion (brique)<br/>préfixe (Source : …) si sélection"]
+    D -->|"POST /api/agent/api<br/>via la route Next creerRoute"| A["3. Agent AG-UI<br/>/invocations/api · SSE<br/>chercher_faq / chercher_documents"]
+    A --> M["4. Outils ADK + Moteur BM25<br/>top 4 extraits, filtrés sur la source"]
+    M -->|"extraits + noms des sources"| R["5. Réponse streamée citée<br/>[Nom de la source]"]
+    R -->|"SSE relayé par la route"| V["6. Discussion<br/>citations en pastilles"]
 ```
 
 ### Cycle « ajouter un site par URL »
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Utilisateur
-    participant P as PanneauSources
-    participant S as FastAPI /sites
-    participant M as Moteur BM25
-    participant W as Site public
-    U->>P: URL + Ajouter
-    P->>S: POST /sites { url }
-    S->>M: verifier_url_publique(url)
-    M->>W: GET (httpx, timeout 8 s, max 2 Mo, 5 redirections)
-    W-->>M: HTML
-    M->>M: extraction du texte, découpage, 3 questions, index BM25
-    M-->>S: site indexé (id, nom, questions…)
-    S-->>P: 201 site
-    P-->>U: site sélectionné, questions cliquables, bouton ×
+%%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
+flowchart TB
+    U["1. Vous<br/>URL puis Ajouter"] -->|"POST /sites { url }"| S["2. Panneau → FastAPI /sites<br/>verifier_url_publique(url)"]
+    S -->|"httpx GET · 8 s max"| W["3. Site public<br/>2 Mo max · 5 redirections"]
+    W -->|"HTML"| X["4. Extraction, découpage<br/>3 questions, index BM25"]
+    X -->|"201 site (id, nom, questions…)"| P["5. Site sélectionné<br/>questions cliquables · bouton ×"]
 ```
 
 ### Cycle « importer un document »
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Utilisateur
-    participant P as PanneauSources
-    participant S as FastAPI /documents
-    participant M as Moteur BM25
-    participant F as Extraction PDF / DOCX / TXT
-    U->>P: fichier + Importer le document
-    P->>S: POST /documents (multipart, max 10 Mo)
-    S->>F: extraire_document(nom, octets)
-    F-->>S: texte (couche texte du PDF, paragraphes DOCX, TXT)
-    S->>M: ajouter_document(nom, octets)
-    M->>M: découpage (~900 car.), 3 questions, index BM25, sauvegarde etat.json
-    M-->>S: document (id, nom, type, morceaux, questions)
-    S-->>P: 201 document
-    P-->>U: document sélectionné, 3 questions cliquables, bouton ×
+%%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
+flowchart TB
+    U["1. Vous<br/>PDF · DOCX · TXT (10 Mo max)"] -->|"POST /documents<br/>multipart"| S["2. Panneau → FastAPI /documents<br/>extraire_document(nom, octets)"]
+    S --> F["3. Texte extrait<br/>couche PDF · paragraphes DOCX<br/>ou contenu TXT"]
+    F --> X["4. Découpage (~900 car.) · 3 questions<br/>index BM25 · sauvegarde etat.json"]
+    X -->|"201 document (id, nom, type…)"| P["5. Document sélectionné<br/>questions cliquables · bouton ×"]
 ```
 
 ## Fonctionnement du chat
@@ -186,14 +144,13 @@ texte : découpage → index BM25 → top 4 extraits → le LLM ne répond qu'à
 extraits et cite ses sources.
 
 ```mermaid
-flowchart LR
-    PDF["PDF / DOCX / TXT"] -->|pypdf / python-docx / décodage| TEXTE["Texte normalisé"]
-    URL["URL publique"] -->|httpx GET 2 Mo max, 8 s| HTML["HTML"] -->|BeautifulSoup: main/article, sans nav/footer/script| TEXTE
-    TEXTE --> CHUNKS["Découpage ~900 caractères"]
-    CHUNKS --> INDEX["Index BM25 en mémoire, sauvegardé dans data/etat.json"]
-    Q["Question"] --> RECH["BM25: top 4 extraits (600 car.)"]
-    INDEX --> RECH
-    RECH --> LLM["DeepSeek + consigne de citation"]
+%%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
+flowchart TB
+    ENTREES["Entrées<br/>PDF / DOCX / TXT<br/>pypdf · python-docx · décodage<br/>URL : httpx GET (2 Mo, 8 s) → HTML<br/>BeautifulSoup : main/article<br/>sans nav, footer ni script"] --> TEXTE["Texte normalisé"]
+    TEXTE --> CHUNKS["Découpage<br/>~900 caractères"]
+    CHUNKS --> INDEX["Index BM25 en mémoire<br/>sauvegardé dans data/etat.json"]
+    INDEX --> RECH["Recherche BM25 sur la question<br/>top 4 extraits (600 car.)"]
+    RECH --> LLM["DeepSeek<br/>+ consigne de citation"]
     LLM --> REP["Réponse citée [source]"]
 ```
 
