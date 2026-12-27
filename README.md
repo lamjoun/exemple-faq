@@ -13,6 +13,7 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 - [En bref](#en-bref)
 - [Architecture](#architecture)
 - [Fonctionnement du chat](#fonctionnement-du-chat)
+- [Recherche et RAG (PDF et URL)](#recherche-et-rag-pdf-et-url)
 - [Arborescence](#arborescence)
 - [Prérequis](#prérequis)
 - [Installation et lancement](#installation-et-lancement)
@@ -171,6 +172,57 @@ sequenceDiagram
    (sites et documents) en pastilles `.citation`, les `**gras**` en `<strong>` et les lignes
    en paragraphes. Les suggestions affichées sont les 3 questions de la source sélectionnée
    (site ou document), ou un mélange des sites + « Que contient mon document importé ? ».
+
+## Recherche et RAG (PDF et URL)
+
+### 1. Le processus pour un PDF et pour une URL : du RAG ?
+
+Oui, c'est bien du **RAG** (*Retrieval-Augmented Generation*), avec une variante lexicale :
+la recherche utilise **BM25**, sans embeddings ni base vectorielle.
+
+Le point commun : PDF et URL font exactement le même traitement après l'extraction du
+texte : découpage → index BM25 → top 4 extraits → le LLM ne répond qu'à partir de ces
+extraits et cite ses sources.
+
+```mermaid
+flowchart LR
+    PDF["PDF / DOCX / TXT"] -->|pypdf / python-docx / décodage| TEXTE["Texte normalisé"]
+    URL["URL publique"] -->|httpx GET 2 Mo max, 8 s| HTML["HTML"] -->|BeautifulSoup: main/article, sans nav/footer/script| TEXTE
+    TEXTE --> CHUNKS["Découpage ~900 caractères"]
+    CHUNKS --> INDEX["Index BM25 en mémoire, sauvegardé dans data/etat.json"]
+    Q["Question"] --> RECH["BM25: top 4 extraits (600 car.)"]
+    INDEX --> RECH
+    RECH --> LLM["DeepSeek + consigne de citation"]
+    LLM --> REP["Réponse citée [source]"]
+```
+
+**PDF** :
+
+1. Upload → `POST /documents` (10 Mo max). `pypdf` lit le texte page par page ; un PDF sans
+   couche texte est refusé (pas d'OCR).
+2. Découpage en morceaux d'environ 900 caractères, qui deviennent des fragments indexés
+   (`source` = nom du fichier, `type: document`).
+3. Questions : 3 questions cliquables extraites du document (ou génériques « ce document »).
+
+**URL** :
+
+1. `POST /sites` → validation de l'URL (http/https uniquement, adresses internes refusées),
+   `httpx` avec timeout 8 s, 2 Mo max, 5 redirections.
+2. `BeautifulSoup` garde le titre et le contenu principal (`main`/`article`), retire
+   navigation, pied de page, scripts.
+3. Même pipeline que le PDF : découpage ~900 caractères, 3 questions cliquables, index BM25
+   (`source` = titre de la page ou nom d'hôte).
+
+### RAG — ce qui est utilisé / ce qui ne l'est pas
+
+| Utilisé | Non utilisé |
+|---|---|
+| Retrieval BM25 (k1=1,5 ; b=0,75), stopwords français, tokenisation sans accents | Embeddings, base vectorielle, recherche sémantique |
+| Top 4 extraits renvoyés aux outils de l'agent, puis au LLM | Reranker, réécriture de requête, recherche hybride |
+| Prompt qui interdit d'inventer et impose les citations `[Source]` | Chunks avec chevauchement |
+
+En bref : **RAG lexical (sparse)** plutôt que RAG vectoriel. Pour des FAQ et documents
+courts, c'est rapide, déterministe, gratuit et testable hors ligne.
 
 ## Arborescence
 
