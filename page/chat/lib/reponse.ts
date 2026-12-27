@@ -21,6 +21,69 @@ export type TourLu = {
   series: Serie[];
 };
 
+/** Forme minimale d'un message AG-UI lisible par l'assemblage des tours. */
+export type MessageComme = {
+  id: string;
+  role?: string;
+  content?: string;
+  toolCallId?: string;
+  toolCalls?: {
+    id?: string;
+    function?: { name?: string; arguments?: string };
+  }[];
+};
+
+/** Un échange question → réponse, tel que l'interface l'affiche. */
+export type Tour = {
+  id: string;
+  question: string;
+  texte: string;
+  graphique: TypeGraphique | null;
+  series: Serie[];
+};
+
+/**
+ * Regroupe le fil AG-UI en tours question/réponse.
+ *
+ * Un tour commence à chaque message `user`. Les résultats d'outils qui
+ * contiennent un tableau (`colonnes` + `lignes`) deviennent les séries du
+ * graphique ; le texte de l'assistant est nettoyé par `lireTexte`.
+ */
+export function assemblerTours(messages: readonly MessageComme[]): Tour[] {
+  const tours: Tour[] = [];
+  let courant: Tour | null = null;
+
+  for (const message of messages ?? []) {
+    if (message.role === "user") {
+      courant = {
+        id: message.id,
+        question: message.content ?? "",
+        texte: "",
+        graphique: null,
+        series: [],
+      };
+      tours.push(courant);
+      continue;
+    }
+
+    if (!courant) continue;
+
+    if (message.role === "tool") {
+      const series = construireSeries(lireTableau(message.content));
+      if (series.length > 0) courant.series = series;
+      continue;
+    }
+
+    if (message.role === "assistant" && message.content) {
+      const { texte, graphique } = lireTexte(message.content);
+      if (texte) courant.texte = texte;
+      if (graphique) courant.graphique = graphique;
+    }
+  }
+
+  return tours;
+}
+
 const MARQUEUR = /R[EÉ]PONSE\s*:/gi;
 const LIGNE_GRAPHIQUE = /^[ \t]*GRAPHIQUE[ \t]*:[ \t]*(\w+)[ \t]*$/im;
 

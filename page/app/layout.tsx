@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import "./globals.css";
+
 export const metadata: Metadata = {
-  title: "FAQ — Règlement du championnat d'Espagne",
+  title: "FAQ documentaire — brique chat",
+  description:
+    "Exemple de discussion guidée par source : sites FAQ, documents importés, réponses citées.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

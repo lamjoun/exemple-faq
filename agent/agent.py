@@ -1,38 +1,52 @@
-"""Agent minimal qui répond à des questions sur un règlement sportif.
+"""Agent documentaire de l'exemple FAQ.
 
-Utilise Google ADK + LiteLLM + DeepSeek. Pas de base de données, pas d'outil
-SQL : l'agent répond directement à partir de ses instructions.
+Google ADK + LiteLLM + DeepSeek. L'agent ne répond qu'à partir des extraits
+trouvés par ses outils (BM25 sur les sites FAQ et les documents importés) et
+cite ses sources. Aucune base SQL, aucun embeddings.
 """
+
+from __future__ import annotations
+
+import os
 
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm
 
-REGLEMENT = """
-Règlement du championnat d'Espagne de football (extrait) :
-
-1. Le classement se fait par points : victoire = 3 points, nul = 1 point,
-   défaite = 0 point.
-2. En cas d'égalité de points, on départage par différence de buts, puis
-   par buts marqués, puis par confrontations directes.
-3. La saison régulière compte 38 journées.
-4. Les 4 premiers sont qualifiés pour la Ligue des champions.
-5. Les 5e et 6e sont qualifiés pour la Ligue Europa.
-6. Les 3 derniers sont relégués en deuxième division.
-7. Le vainqueur de la Coupe du Roi est qualifié pour la Ligue Europa.
-8. Le fair-play financier impose un plafond salarial par club.
-"""
+from .outils import chercher_documents, chercher_faq, lister_sources
 
 APPLICATION = "exemple-faq"
+MODELE_DEFAUT = "deepseek/deepseek-flash"
 
-def construire_agent(modele: str | None = None):
+INSTRUCTION = """Tu es un assistant documentaire francophone. Tu réponds aux questions
+de l'utilisateur à partir des sources indexées : des sites FAQ et des documents
+importés (PDF, DOCX, TXT).
+
+Règles obligatoires :
+1. Avant de répondre, appelle toujours au moins un outil de recherche :
+   - `chercher_faq` pour les questions sur un site FAQ (règlement de football, santé,
+     impôts, logement, travail, ou un site ajouté par l'utilisateur) ;
+   - `chercher_documents` pour les questions sur les documents importés ;
+   - en cas de doute, appelle les deux outils.
+2. Si le message commence par « (Source : ...) », utilise ce nom comme argument
+   `source` de `chercher_faq` pour limiter la recherche à ce site.
+3. Appuie chaque affirmation sur les extraits reçus et cite tes sources entre
+   crochets, par exemple [Football — Règlement du championnat d'Espagne] ou
+   [mon-document.pdf].
+4. N'invente jamais une information absente des extraits. Si les extraits ne
+   répondent pas, dis clairement que tu ne trouves pas l'information dans les
+   sources indexées.
+5. Réponds en français, de façon concise et claire (3 à 6 phrases en général).
+   Tu peux utiliser des listes courtes quand la réponse contient plusieurs points.
+6. N'utilise pas de Markdown : pas de `**`, pas de `#`, pas de tableaux. Le gras
+   et les puces simples sont réservés à l'interface. Écris les citations entre
+   crochets, exactement sous la forme [Nom de la source].
+"""
+
+
+def construire_agent(modele: str | None = None) -> Agent:
     return Agent(
         name="faq_agent",
-        model=LiteLlm(model=modele or "deepseek/deepseek-flash"),
-        instruction=(
-            "Tu es un assistant qui répond à des questions sur le règlement "
-            "du championnat d'Espagne de football. Voici le règlement :\n\n"
-            + REGLEMENT
-            + "\n\nRéponds en français, de façon concise et précise. "
-            "Si la réponse n'est pas dans le règlement, dis-le."
-        ),
+        model=LiteLlm(model=modele or os.environ.get("AGENT_MODELE", MODELE_DEFAUT)),
+        instruction=INSTRUCTION,
+        tools=[chercher_faq, chercher_documents, lister_sources],
     )

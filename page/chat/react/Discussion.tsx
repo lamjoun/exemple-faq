@@ -4,99 +4,111 @@
  * La page de discussion, sans CopilotKit.
  *
  * Elle utilise le hook `useAgent` de la brique, qui parle à l'agent par
- * le protocole AG-UI. Le fil, l'envoi, le chargement, l'erreur et
- * l'annulation sont gérés par le hook ; ici on s'occupe de l'affichage.
+ * le protocole AG-UI. Le fil, l'envoi, le streaming, le chargement,
+ * l'erreur et l'annulation sont gérés par le hook ; ici on s'occupe de
+ * l'affichage.
+ *
+ * Le composant reste générique : l'application hôte peut fournir un
+ * panneau latéral (`panneau`), des suggestions cliquables, une mise en
+ * forme du texte (`rendreTexte`) et des actions d'en-tête (`actions`).
  */
 
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
 import { useAgent } from "./useAgent";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-
 import { Graphique } from "./Graphique";
-import {
-  construireSeries,
-  lireTableau,
-  lireTexte,
-  texteRequetes,
-  type Serie,
-  type TypeGraphique,
-} from "../lib/reponse";
+import { assemblerTours } from "../lib/reponse";
+import "./discussion.css";
 
-type MessageBrut = {
-  id: string;
-  role?: string;
-  content?: string;
-  toolCallId?: string;
-  toolCalls?: {
-    id?: string;
-    function?: { name?: string; arguments?: string };
-  }[];
-};
-
-type Tour = {
-  id: string;
-  question: string;
-  texte: string;
-  graphique: TypeGraphique | null;
-  requetes: string[];
-  series: Serie[];
-};
-
-const EXEMPLES = [
-  "Qui sont les 3 meilleurs buteurs ?",
-  "Quels sont les 4 premiers du classement ?",
+const EXEMPLES_DEFAUT = [
+  "Que peux-tu faire ?",
+  "Quels sont les points clés ?",
 ];
 
-const PANNE =
-  "Je n'arrive pas à répondre pour le moment. Réessaie dans un instant.";
-
-function entetes(jeton: string | null): HeadersInit | undefined {
-  return jeton ? { Authorization: `Bearer ${jeton}` } : undefined;
-}
+export type ProprietesDiscussion = {
+  /** URL de la route Next qui relaie vers l'agent AG-UI. */
+  agentUrl: string;
+  /** En-têtes supplémentaires envoyés à l'agent (ex. Authorization). */
+  entetes?: Record<string, string>;
+  titre?: ReactNode;
+  sousTitre?: ReactNode;
+  /** Suggestions affichées avant le premier message. */
+  exemples?: string[];
+  /** Prioritaire sur `exemples` : utile quand les suggestions changent selon la source. */
+  suggestions?: string[];
+  titreSuggestions?: string;
+  /** Compteur externe : changer sa valeur remet la discussion à zéro. */
+  fil?: number;
+  /** Appelé après une remise à zéro demandée par l'utilisateur. */
+  recommencer?: () => void;
+  /** Colonne latérale optionnelle (sources, documents, filtres…). */
+  panneau?: ReactNode;
+  /** Rendu personnalisé du texte d'une réponse (citations, Markdown simple…). */
+  rendreTexte?: (texte: string) => ReactNode;
+  /** Transforme le message envoyé à l'agent (ex. ajouter un contexte de source). */
+  preparerMessage?: (question: string) => string;
+  /** Contenu affiché au-dessus des suggestions quand le fil est vide. */
+  messageVide?: ReactNode;
+  actions?: ReactNode;
+  placeholder?: string;
+  libelleEnvoi?: string;
+  libelleArret?: string;
+  messageAttente?: string;
+  messageErreur?: string;
+};
 
 export function Discussion({
   agentUrl,
-  moteur = "api",
-  choisirMoteur,
-  recommencer,
-  fil = 0,
-  jeton = null,
-  exemples = EXEMPLES,
+  entetes,
   titre = "Discussion",
-}: {
-  agentUrl: string;
-  moteur?: string;
-  choisirMoteur?: (moteur: string) => void;
-  recommencer?: () => void;
-  fil?: number;
-  jeton?: string | null;
-  exemples?: string[];
-  titre?: string;
-}) {
-  const { messages, sendMessage, isLoading, error, reset } = useAgent(agentUrl);
+  sousTitre,
+  exemples,
+  suggestions,
+  titreSuggestions = "Questions suggérées",
+  fil = 0,
+  recommencer,
+  panneau,
+  rendreTexte,
+  preparerMessage,
+  messageVide,
+  actions,
+  placeholder = "Pose ta question…",
+  libelleEnvoi = "Demander",
+  libelleArret = "Arrêter",
+  messageAttente = "Je consulte les sources…",
+  messageErreur = "Je n'arrive pas à répondre pour le moment. Réessaie dans un instant.",
+}: ProprietesDiscussion) {
+  const { messages, sendMessage, isLoading, error, cancel, reset } =
+    useAgent(agentUrl, { headers: entetes });
   const [saisie, setSaisie] = useState("");
-  const [panne, setPanne] = useState<string | null>(null);
-  const [annonce, setAnnonce] = useState(
-    fil > 0 ? "Nouvelle discussion. Pose ta question." : "",
-  );
+  const [panneLocale, setPanneLocale] = useState<string | null>(null);
+  const [annonce, setAnnonce] = useState("");
   const bas = useRef<HTMLDivElement>(null);
   const saisieRef = useRef<HTMLInputElement>(null);
+  const filRef = useRef(fil);
+  const travailEnCours = useRef(false);
 
-  const tours = useMemo(
-    () => assembler(messages as unknown as MessageBrut[]),
-    [messages],
-  );
+  const tours = useMemo(() => assemblerTours(messages), [messages]);
+  const dernier = tours[tours.length - 1];
+  const panne = error ?? panneLocale;
+  const listeSuggestions = suggestions ?? exemples ?? EXEMPLES_DEFAUT;
+  const aDesMessages = messages.length > 0;
 
   useEffect(() => {
     bas.current?.scrollIntoView({ behavior: "smooth" });
-  }, [tours.length, isLoading]);
+  }, [tours.length, isLoading, dernier?.texte]);
 
-  // Erreur de premier rang : on l'affiche directement.
+  // Remise à zéro pilotée par le parent (compteur `fil`).
   useEffect(() => {
-    if (error) setPanne(error);
-  }, [error]);
+    if (filRef.current === fil) return;
+    filRef.current = fil;
+    reset();
+    setPanneLocale(null);
+    setSaisie("");
+    setAnnonce("Nouvelle discussion. Pose ta question.");
+  }, [fil, reset]);
 
-  const dernier = tours[tours.length - 1];
-  const travailEnCours = useRef(false);
+  // Fin d'un échange : si la réponse est vide et sans erreur, on le dit.
   useEffect(() => {
     if (isLoading) {
       travailEnCours.current = true;
@@ -105,204 +117,164 @@ export function Discussion({
     if (!travailEnCours.current) return;
     travailEnCours.current = false;
     if (dernier && !dernier.texte && !error) {
-      setPanne(PANNE);
-    } else if (dernier) {
+      setPanneLocale(messageErreur);
+    } else if (dernier?.texte) {
       setAnnonce(dernier.texte);
     }
     saisieRef.current?.focus();
-  }, [isLoading, dernier, error]);
+  }, [isLoading, dernier, error, messageErreur]);
 
   async function envoyer(question: string) {
-    if (!question.trim() || isLoading) return;
+    const propre = question.trim();
+    if (!propre || isLoading) return;
     setSaisie("");
-    setPanne(null);
+    setPanneLocale(null);
     setAnnonce("");
     try {
-      await sendMessage({ role: "user", content: question });
+      const message = preparerMessage ? preparerMessage(propre) : propre;
+      await sendMessage({ role: "user", content: message });
     } catch (erreur) {
       console.error(erreur);
-      setPanne(PANNE);
+      setPanneLocale(messageErreur);
     }
   }
 
+  function recommencerFil() {
+    reset();
+    setPanneLocale(null);
+    setSaisie("");
+    setAnnonce("Nouvelle discussion. Pose ta question.");
+    recommencer?.();
+    saisieRef.current?.focus();
+  }
+
   return (
-    <main className="page">
-      <header>
-        <div className="entete">
-          <h1>{titre}</h1>
-          {recommencer && (
+    <div
+      className={
+        panneau ? "discussion-disposition avec-panneau" : "discussion-disposition"
+      }
+    >
+      {panneau && <aside className="discussion-panneau">{panneau}</aside>}
+
+      <main className="discussion-page">
+        <header className="discussion-entete">
+          <div className="discussion-entete-texte">
+            <h1>{titre}</h1>
+            {sousTitre && <p className="discussion-sous-titre">{sousTitre}</p>}
+          </div>
+          <div className="discussion-actions">
+            {actions}
             <button
               type="button"
-              className="recommencer"
-              onClick={() => {
-                reset();
-                recommencer();
-              }}
-              disabled={isLoading}
+              className="discussion-recommencer"
+              onClick={recommencerFil}
+              disabled={isLoading || !aDesMessages}
               title="Efface la discussion et repart de zéro"
             >
               Recommencer
             </button>
-          )}
-        </div>
+          </div>
+        </header>
 
         {panne && (
-          <p className="panne" role="alert">
+          <p className="discussion-panne" role="alert">
             {panne}
           </p>
         )}
-      </header>
 
-      <section className="fil" aria-label="Discussion">
-        {tours.length === 0 && !isLoading && (
-          <div className="exemples">
-            <p>Par exemple :</p>
-            {exemples.map((exemple) => (
-              <button
-                key={exemple}
-                type="button"
-                className="exemple"
-                onClick={() => void envoyer(exemple)}
-              >
-                {exemple}
-              </button>
-            ))}
-          </div>
-        )}
+        <section className="discussion-fil" aria-label="Discussion">
+          {tours.length === 0 && !isLoading && (
+            <div className="discussion-accueil">
+              {messageVide && (
+                <div className="discussion-message-vide">{messageVide}</div>
+              )}
+              {listeSuggestions.length > 0 && (
+                <div className="discussion-suggestions">
+                  <p className="discussion-suggestions-titre">
+                    {titreSuggestions}
+                  </p>
+                  <div className="discussion-suggestions-liste">
+                    {listeSuggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        className="discussion-suggestion"
+                        onClick={() => void envoyer(suggestion)}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-        {tours.map((tour) => (
-          <article key={tour.id} className="tour">
-            <p className="question">{tour.question}</p>
-            {tour.texte && <p className="reponse">{tour.texte}</p>}
-            {tour.graphique && (
-              <Graphique type={tour.graphique} series={tour.series} />
-            )}
-            {tour.requetes.length > 0 && (
-              <Requetes requetes={tour.requetes} />
-            )}
-          </article>
-        ))}
+          {tours.map((tour) => (
+            <article key={tour.id} className="discussion-tour">
+              <p className="discussion-question">{tour.question}</p>
+              {tour.texte && (
+                <div className="discussion-reponse">
+                  {rendreTexte ? rendreTexte(tour.texte) : tour.texte}
+                </div>
+              )}
+              {tour.graphique && (
+                <Graphique type={tour.graphique} series={tour.series} />
+              )}
+            </article>
+          ))}
 
-        {isLoading && (
-          <p className="attente" role="status">
-            Je consulte les données…
+          {isLoading && (
+            <p className="discussion-attente" role="status">
+              <span className="discussion-points" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              {messageAttente}
+            </p>
+          )}
+          <p className="discussion-sr-only" role="status" aria-live="polite">
+            {annonce}
           </p>
-        )}
-        <p className="sr-only" role="status" aria-live="polite">
-          {annonce}
-        </p>
-        <div ref={bas} />
-      </section>
+          <div ref={bas} />
+        </section>
 
-      <form
-        className="saisie"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void envoyer(saisie);
-        }}
-      >
-        <input
-          ref={saisieRef}
-          aria-label="Ta question"
-          value={saisie}
-          onChange={(e) => setSaisie(e.target.value)}
-          placeholder="Pose ta question…"
-          disabled={isLoading}
-          autoFocus
-        />
-        <button type="submit" disabled={isLoading || !saisie.trim()}>
-          Demander
-        </button>
-      </form>
-    </main>
-  );
-}
-
-function Requetes({ requetes }: { requetes: string[] }) {
-  const [ouvert, setOuvert] = useState(false);
-  const zone = useId();
-
-  return (
-    <div className="sql">
-      <div className="sql-barre">
-        <button
-          type="button"
-          className="lien"
-          aria-expanded={ouvert}
-          aria-controls={zone}
-          onClick={() => setOuvert(!ouvert)}
+        <form
+          className="discussion-saisie"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void envoyer(saisie);
+          }}
         >
-          {ouvert ? "Masquer" : "Voir"} la requête SQL
-          {requetes.length > 1 ? ` (${requetes.length})` : ""}
-        </button>
-        {ouvert && (
-          <button
-            type="button"
-            className="copier"
-            onClick={() =>
-              void navigator.clipboard.writeText(texteRequetes(requetes))
-            }
-          >
-            Copier
-          </button>
-        )}
-      </div>
-      <div id={zone} className="sql-detail" hidden={!ouvert}>
-        {requetes.map((sql, i) => (
-          <pre key={i}>
-            <code>{sql}</code>
-          </pre>
-        ))}
-      </div>
+          <input
+            ref={saisieRef}
+            aria-label="Ta question"
+            value={saisie}
+            onChange={(e) => setSaisie(e.target.value)}
+            placeholder={placeholder}
+            autoFocus
+            autoComplete="off"
+          />
+          {isLoading ? (
+            <button
+              type="button"
+              className="discussion-bouton discussion-arret"
+              onClick={cancel}
+            >
+              {libelleArret}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="discussion-bouton discussion-envoyer"
+              disabled={!saisie.trim()}
+            >
+              {libelleEnvoi}
+            </button>
+          )}
+        </form>
+      </main>
     </div>
   );
-}
-
-function assembler(messages: MessageBrut[]): Tour[] {
-  const tours: Tour[] = [];
-  let courant: Tour | null = null;
-
-  for (const message of messages ?? []) {
-    if (message.role === "user") {
-      courant = {
-        id: message.id,
-        question: message.content ?? "",
-        texte: "",
-        graphique: null,
-        requetes: [],
-        series: [],
-      };
-      tours.push(courant);
-      continue;
-    }
-
-    if (!courant) continue;
-
-    for (const appel of message.toolCalls ?? []) {
-      if (appel.function?.name !== "executer_sql") continue;
-      try {
-        const parametres = JSON.parse(appel.function?.arguments ?? "{}");
-        if (typeof parametres.sql === "string") {
-          const sql = parametres.sql.replace(/\s+/g, " ").trim();
-          if (!courant.requetes.includes(sql)) courant.requetes.push(sql);
-        }
-      } catch {
-        // Arguments encore incomplets pendant le flux.
-      }
-    }
-
-    if (message.role === "tool") {
-      const series = construireSeries(lireTableau(message.content));
-      if (series.length > 0) courant.series = series;
-      continue;
-    }
-
-    if (message.role === "assistant" && message.content) {
-      const { texte, graphique } = lireTexte(message.content);
-      if (texte) courant.texte = texte;
-      if (graphique) courant.graphique = graphique;
-    }
-  }
-
-  return tours;
 }
