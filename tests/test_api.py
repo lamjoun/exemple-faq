@@ -74,9 +74,12 @@ def test_upload_document_texte_et_suppression(client):
     document = reponse.json()
     assert document["nom"] == "reglement.txt"
     assert document["type"] == "txt"
+    assert len(document["questions"]) == 3
+    assert all("document" in question for question in document["questions"])
 
     documents = c.get("/documents").json()["documents"]
     assert [d["id"] for d in documents] == [document["id"]]
+    assert c.get("/sources").json()["documents"][0]["questions"] == document["questions"]
 
     # Le document est interrogeable par la recherche du moteur.
     resultats = m.chercher("salle de sport", type_source="document")

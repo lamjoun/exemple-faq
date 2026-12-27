@@ -5,6 +5,7 @@ import io
 import pytest
 from docx import Document
 
+from agent.corpus import QUESTIONS_GENERIQUES_DOCUMENT
 from agent.extraction import (
     decouper,
     extraire_document,
@@ -143,6 +144,13 @@ def test_questions_depuis_texte_repli_generique():
     questions = questions_depuis_texte("Aucune question dans ce texte.", 3)
     assert len(questions) == 3
     assert questions[0] == "Quels sont les points clés de ce site ?"
+
+
+def test_questions_depuis_texte_generiques_personnalises():
+    questions = questions_depuis_texte(
+        "Aucune question dans ce document.", 3, QUESTIONS_GENERIQUES_DOCUMENT
+    )
+    assert questions == QUESTIONS_GENERIQUES_DOCUMENT
 
 
 @pytest.mark.parametrize(

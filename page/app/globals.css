@@ -225,45 +225,23 @@ input {
   cursor: not-allowed;
 }
 
-.sources-document {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  background: #f7f9fc;
-  border-radius: 10px;
-}
-
 .sources-doc-type {
-  font-size: 0.62rem;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 0.58rem;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   background: #fef0c7;
   color: #93370d;
-  border-radius: 5px;
-  padding: 3px 5px;
   flex-shrink: 0;
 }
 
-.sources-document-texte {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sources-document-texte strong {
-  font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sources-document-texte small {
-  font-size: 0.7rem;
-  color: #5b6780;
+.sources-item.actif .sources-doc-type {
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .sources-upload {

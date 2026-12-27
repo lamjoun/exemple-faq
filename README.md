@@ -5,7 +5,7 @@ Exemple complet et évolué qui teste la brique
 **FAQ documentaire** où l'on interroge 5 sites FAQ, des sites ajoutés par URL et des
 documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 
-> **Version 0.2.0** (page et agent) · Dépôt privé · **44 tests** pytest · build Next.js OK
+> **Version 0.2.1** (page et agent) · Dépôt privé · **47 tests** pytest · build Next.js OK
 > Brique consommée par copie dans `page/chat/` (aucune dépendance npm interne).
 
 ## Sommaire
@@ -33,10 +33,13 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 - **Ajout de sites par URL** depuis le panneau Sources : téléchargement de la page,
   extraction du texte utile, **3 questions cliquables** générées automatiquement (ou
   questions génériques de repli), site **supprimable**.
-- **Import de documents** PDF, DOCX et TXT (10 Mo maximum), interrogeables comme les sites,
+- **Import de documents** PDF, DOCX et TXT (10 Mo maximum) : extraction du texte, découpage,
+  **3 questions cliquables** générées automatiquement (phrases interrogatives du document,
+  sinon questions génériques « ce document »), **sélection comme un site** (filtre + questions),
   supprimables.
-- **Recherche BM25 lexicale en Python pur** : stopwords français, tokenisation sans accents,
-  aucun embeddings, aucun service externe.
+- **RAG lexical (BM25) en Python pur** : stopwords français, tokenisation sans accents,
+  aucun embeddings, aucun service externe. Le modèle ne répond qu'à partir des extraits
+  retrouvés (top 4) et cite ses sources.
 - **Agent Google ADK + LiteLLM + DeepSeek** avec trois outils : `chercher_faq`,
   `chercher_documents`, `lister_sources`.
 - **Réponses citées** `[Nom de la source]` et mises en forme dans le chat (citations en
@@ -129,22 +132,45 @@ sequenceDiagram
     P-->>U: site sélectionné, questions cliquables, bouton ×
 ```
 
+### Cycle « importer un document »
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Utilisateur
+    participant P as PanneauSources
+    participant S as FastAPI /documents
+    participant M as Moteur BM25
+    participant F as Extraction PDF / DOCX / TXT
+    U->>P: fichier + Importer le document
+    P->>S: POST /documents (multipart, max 10 Mo)
+    S->>F: extraire_document(nom, octets)
+    F-->>S: texte (couche texte du PDF, paragraphes DOCX, TXT)
+    S->>M: ajouter_document(nom, octets)
+    M->>M: découpage (~900 car.), 3 questions, index BM25, sauvegarde etat.json
+    M-->>S: document (id, nom, type, morceaux, questions)
+    S-->>P: 201 document
+    P-->>U: document sélectionné, 3 questions cliquables, bouton ×
+```
+
 ## Fonctionnement du chat
 
-1. **Sélection de source** : si un site est sélectionné dans le panneau, la page préfixe le
-   message par `(Source : <nom du site>)` grâce à `preparerMessage` de la brique.
+1. **Sélection de source** : si un site **ou un document importé** est sélectionné dans le
+   panneau, la page préfixe le message par `(Source : <nom de la source>)` grâce à
+   `preparerMessage` de la brique.
 2. **Agent** : les instructions demandent au modèle d'appeler toujours un outil de recherche
-   et d'utiliser ce nom comme argument `source` pour limiter `chercher_faq`.
-3. **Outils** : `chercher_faq(requete, source="")`, `chercher_documents(requete)` et
-   `lister_sources()`. La recherche BM25 renvoie les meilleurs extraits (4 par défaut) avec
-   le nom de leur source.
+   et d'utiliser ce nom comme argument `source` pour limiter la recherche à cette source
+   (`chercher_faq` pour un site, `chercher_documents` pour un document).
+3. **Outils** : `chercher_faq(requete, source="")`, `chercher_documents(requete, source="")`
+   et `lister_sources()`. La recherche BM25 renvoie les meilleurs extraits (4 par défaut)
+   avec le nom de leur source.
 4. **Réponse citée** : le modèle doit appuyer chaque affirmation sur les extraits et citer
    entre crochets, par exemple `[Logement — Location et dépôt de garantie]` ou
    `[reglement-club.pdf]`. S'il ne trouve rien, il le dit explicitement.
 5. **Rendu** : `rendreTexte` de la page transforme les `[citations]` et les noms de sources
-   en pastilles `.citation`, les `**gras**` en `<strong>` et les lignes en paragraphes.
-   Les suggestions affichées sont les 3 questions du site sélectionné (ou un mélange des
-   sites + « Que contient mon document importé ? »).
+   (sites et documents) en pastilles `.citation`, les `**gras**` en `<strong>` et les lignes
+   en paragraphes. Les suggestions affichées sont les 3 questions de la source sélectionnée
+   (site ou document), ou un mélange des sites + « Que contient mon document importé ? ».
 
 ## Arborescence
 
@@ -155,7 +181,7 @@ exemple-faq/
 ├── .gitignore
 ├── .gitattributes
 ├── agent/
-│   ├── corpus.py       5 sites FAQ statiques + questions génériques de repli
+│   ├── corpus.py       5 sites FAQ statiques + questions génériques de repli (site, document)
 │   ├── extraction.py   PDF / DOCX / TXT / HTML, découpage, questions, validation d'URL
 │   ├── moteur.py       index BM25, sites ajoutés, documents, persistance data/etat.json
 │   ├── outils.py       outils ADK (chercher_faq, chercher_documents, lister_sources)
@@ -253,18 +279,21 @@ Ouvrir **http://localhost:3000**.
 ### Panneau Sources (gauche)
 
 - **Toutes les sources** : interroge les 5 sites, les sites ajoutés et les documents.
-- **Choisir un site** : le filtre pour les questions suivantes et affiche ses 3 questions
-  cliquables dans le chat.
+- **Choisir un site ou un document** : le filtre pour les questions suivantes et affiche
+  ses 3 questions cliquables dans le chat.
 - **Ajouter un site** : saisir une URL publique (`https://…`) puis **Ajouter**. Le site est
   téléchargé, indexé, sélectionné et ajouté à la liste avec la mention « ajouté » ; un
   bouton **×** permet de le retirer. Les 5 sites de départ ne sont pas supprimables.
 - **Documents** : choisir un fichier `.pdf`, `.docx` ou `.txt` (10 Mo max) puis **Importer
   le document**. Il apparaît dans la liste avec son type, son nombre d'extraits et un
-  bouton **×** pour le retirer.
+  bouton **×** pour le retirer. Il est **automatiquement sélectionné** et ses 3 questions
+  cliquables s'affichent ; on peut ensuite le sélectionner ou le désélectionner comme un
+  site (état actif ✓, sous-titre et suggestions mis à jour).
 
 ### Discussion (droite)
 
-- **Questions suggérées** : cliquables, elles changent selon le site sélectionné.
+- **Questions suggérées** : cliquables, elles changent selon la source sélectionnée
+  (site ou document).
 - **Champ libre** : poser n'importe quelle question puis **Demander**.
 - **Arrêter** : annule la réponse en cours (le flux est interrompu côté route Next).
 - **Recommencer** : vide le fil et revient à l'écran d'accueil.
@@ -276,9 +305,12 @@ Ouvrir **http://localhost:3000**.
    → réponse citée `[Logement — Location et dépôt de garantie]`.
 2. Ajouter `https://www.banque-france.fr/foire-aux-questions` ou
    `https://www.demarches-simplifiees.fr/faq` → 3 questions cliquables apparaissent.
-3. Importer `tests/fixtures/reglement-club.pdf` (ou `.docx` / `.txt`), puis demander :
+3. Importer `tests/fixtures/reglement-club.pdf` (ou `.docx` / `.txt`) → le document est
+   sélectionné et ses 3 questions s'affichent ; cliquer une question, ou demander :
    « Quel est le tarif de la cotisation annuelle et quels sont les horaires de la piscine ? »
-   → réponse citée `[reglement-club.pdf]`.
+   → réponse citée `[reglement-club.pdf]`. Basculer sur **Toutes les sources** puis
+   recliquer le document : les suggestions changent ; le supprimer avec **×** remet la
+   sélection sur **Toutes les sources**.
 4. Tester les erreurs : ajouter `http://127.0.0.1:8080/ping` (adresse interne refusée) ou
    deux fois la même URL (doublon refusé).
 5. Supprimer le site ajouté et les documents avec **×** : retour à 5 sites et 0 document.
@@ -314,7 +346,7 @@ Après modification de `NEXT_PUBLIC_AGENT_URL`, relancer `npm run dev` (ou recon
 | `POST` | `/sites` | `{"url":"https://…","nom":"optionnel"}` | `201` site indexé (`id`, `nom`, `url`, `theme`, `questions`, `ajoute`, `morceaux`) ; `400` si URL refusée, doublon, page illisible ou trop lourde |
 | `DELETE` | `/sites/{id}` | — | `{"ok":true}` ; `400` pour un site de départ ; `404` inconnu |
 | `GET` | `/documents` | — | `{"documents":[…]}` |
-| `POST` | `/documents` | multipart `fichier` | `201` document (`id`, `nom`, `type`, `taille`, `morceaux`, `ajoute_le`) ; `400` si format, taille ou texte invalide |
+| `POST` | `/documents` | multipart `fichier` | `201` document (`id`, `nom`, `type`, `taille`, `morceaux`, `questions`, `ajoute_le`) ; `400` si format, taille ou texte invalide |
 | `DELETE` | `/documents/{id}` | — | `{"ok":true}` ; `404` inconnu |
 | `POST` | `/invocations/api` | JSON AG-UI | flux SSE AG-UI (utilisé par la route Next, pas par le navigateur) |
 
@@ -346,7 +378,7 @@ CORS est ouvert pour le développement aux origines `http://localhost:3000`,
 | Téléchargement de page | HTML/XML uniquement, **2 Mo** max, **8 s** de délai (connexion 5 s), **5** redirections max ; erreurs HTTP, timeout et page sans texte → message lisible |
 | Site ajouté | **une seule page** indexée (pas de crawl), découpée en extraits d'environ 900 caractères ; 3 questions extraites des phrases interrogatives (10–120 caractères, dédupliquées) ou questions génériques de repli ; doublon d'URL refusé |
 | Sites de départ | les 5 FAQ statiques ne peuvent pas être supprimées |
-| Documents | `.pdf`, `.docx`, `.txt` uniquement ; **10 Mo** max ; texte vide ou illisible refusé ; PDF scannés sans couche texte non pris en charge (pas d'OCR) |
+| Documents | `.pdf`, `.docx`, `.txt` uniquement ; **10 Mo** max ; texte vide ou illisible refusé ; PDF scannés sans couche texte non pris en charge (pas d'OCR) ; 3 questions extraites des phrases interrogatives (10–120 caractères, dédupliquées) ou questions génériques « ce document » ; sélection et filtre `source` comme un site |
 | Recherche | BM25 lexical pur Python, 4 extraits par défaut ; pas d'embeddings, pas de recherche sémantique |
 | Stockage | `data/etat.json` local (les textes des extraits y sont stockés pour reconstruire l'index au démarrage) |
 | Démo locale | pas d'authentification ; l'agent écoute sur `127.0.0.1` par défaut |
@@ -369,7 +401,7 @@ Toutes les commandes se lancent depuis la **racine du dépôt** (disque local de
 pas un partage réseau) :
 
 ```powershell
-# Tests Python : 44 tests (extraction, BM25/sites/documents, API FastAPI)
+# Tests Python : 47 tests (extraction, BM25/sites/documents, API FastAPI)
 python -m pytest tests -q
 
 # Page Next.js
@@ -426,7 +458,8 @@ Copy-Item -Recurse -Force ..\brique-chat\src page\chat
 
 | Version | Contenu |
 |---|---|
-| **v0.2.0** | agent ADK + BM25 + 5 FAQ + ajout de sites par URL + documents PDF/DOCX/TXT + réponses citées + panneau Sources + route Next `creerRoute` + persistance `data/etat.json` + 44 tests + README complet |
+| **v0.2.1** | sélection des documents importés comme les sites : 3 questions cliquables générées à l'import (ou génériques « ce document »), document sélectionné automatiquement, filtre `chercher_documents(requete, source="")`, préfixe `(Source : …)` et citations des documents reconnues, complétion des documents déjà présents dans `data/etat.json` ; **47 tests** |
+| v0.2.0 | agent ADK + BM25 + 5 FAQ + ajout de sites par URL + documents PDF/DOCX/TXT + réponses citées + panneau Sources + route Next `creerRoute` + persistance `data/etat.json` + 44 tests + README complet |
 | v0.1.0 | première version : agent ADK minimal, page Next pointant en direct sur l'agent, sans ajout de site ni document |
 
 **Suite prévue** : spike **assistant-ui** sur la branche `spike/assistant-ui`, avec une

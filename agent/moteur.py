@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .corpus import SITES_INITIAUX
+from .corpus import QUESTIONS_GENERIQUES_DOCUMENT, SITES_INITIAUX
 from .extraction import (
     decouper,
     extraire_document,
@@ -318,12 +318,14 @@ class Moteur:
         with self.verrou:
             identifiant = f"doc-{uuid.uuid4().hex[:8]}"
             nom_propre = Path(nom_fichier).name[:120]
+            questions = questions_depuis_texte(texte, 3, QUESTIONS_GENERIQUES_DOCUMENT)
             document = {
                 "id": identifiant,
                 "nom": nom_propre,
                 "type": type_document,
                 "taille": len(donnees),
                 "morceaux": len(textes),
+                "questions": questions,
                 "ajoute_le": datetime.datetime.now().isoformat(timespec="seconds"),
                 "textes": textes,
             }
@@ -367,6 +369,11 @@ class Moteur:
             if not document.get("id") or not textes:
                 continue
             document["morceaux"] = len(textes)
+            if not document.get("questions"):
+                # État écrit avant l'ajout des questions sur les documents.
+                document["questions"] = questions_depuis_texte(
+                    "\n\n".join(textes), 3, QUESTIONS_GENERIQUES_DOCUMENT
+                )
             self.documents.append(document)
             self._indexer_textes(document["id"], document["nom"], "document", "", textes)
 

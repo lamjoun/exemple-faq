@@ -171,8 +171,16 @@ def extraire_html(html: str | bytes, url: str = "") -> tuple[str, str]:
     return titre[:120], texte
 
 
-def questions_depuis_texte(texte: str, limite: int = 3) -> list[str]:
-    """Tire jusqu'à `limite` questions cliquables du contenu d'un site ajouté."""
+def questions_depuis_texte(
+    texte: str,
+    limite: int = 3,
+    generiques: list[str] | None = None,
+) -> list[str]:
+    """Tire jusqu'à `limite` questions cliquables d'un texte (site ajouté ou document).
+
+    Les phrases interrogatives du texte sont retenues en priorité ; les `generiques`
+    complètent la liste (questions sur un site par défaut).
+    """
     questions: list[str] = []
     vus: set[str] = set()
     for trouve in re.finditer(r"([^.!?\n]{8,140}\?)", texte):
@@ -187,7 +195,7 @@ def questions_depuis_texte(texte: str, limite: int = 3) -> list[str]:
         questions.append(candidate[0].upper() + candidate[1:])
         if len(questions) >= limite:
             break
-    for generique in QUESTIONS_GENERIQUES:
+    for generique in generiques or QUESTIONS_GENERIQUES:
         if len(questions) >= limite:
             break
         if generique.casefold() not in vus:

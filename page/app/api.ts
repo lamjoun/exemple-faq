@@ -24,6 +24,7 @@ export type DocumentImporte = {
   type: string;
   taille: number;
   morceaux: number;
+  questions: string[];
   ajoute_le?: string;
 };
 

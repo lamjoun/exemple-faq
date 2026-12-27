@@ -80,7 +80,7 @@ export function PanneauSources({
       await onEnvoyerDocument(fichier);
       setFichier(null);
       if (fichierRef.current) fichierRef.current.value = "";
-      setSuccesDoc(`« ${nom} » importé et indexé.`);
+      setSuccesDoc(`« ${nom} » importé, indexé et sélectionné.`);
     } catch (erreur) {
       setErreurDoc(messageErreur(erreur));
     } finally {
@@ -220,15 +220,29 @@ export function PanneauSources({
           <ul className="sources-liste">
             {documents.map((document) => (
               <li key={document.id} className="sources-ligne">
-                <div className="sources-document" title={document.nom}>
+                <button
+                  type="button"
+                  className={
+                    selection === document.id
+                      ? "sources-item actif"
+                      : "sources-item"
+                  }
+                  onClick={() => onSelectionner(document.id)}
+                  title={document.nom}
+                >
                   <span className="sources-doc-type">
                     {document.type.toUpperCase()}
                   </span>
-                  <span className="sources-document-texte">
+                  <span className="sources-item-texte">
                     <strong>{document.nom}</strong>
-                    <small>{document.morceaux} extraits</small>
+                    <small>
+                      {document.type.toUpperCase()} · {document.morceaux} extraits
+                    </small>
                   </span>
-                </div>
+                  {selection === document.id && (
+                    <span className="sources-coche">✓</span>
+                  )}
+                </button>
                 <button
                   type="button"
                   className="sources-supprimer"

@@ -23,16 +23,19 @@ def chercher_faq(requete: str, source: str = "") -> str:
     return json.dumps({"resultats": resultats}, ensure_ascii=False)
 
 
-def chercher_documents(requete: str) -> str:
+def chercher_documents(requete: str, source: str = "") -> str:
     """Cherche des extraits dans les documents importés (PDF, DOCX, TXT).
 
     Args:
         requete: Mots-clés ou question en français.
+        source: Nom ou identifiant facultatif d'un document pour limiter la recherche à ce document.
 
     Returns:
         Un JSON avec la liste des extraits trouvés (source, extrait, score).
     """
-    resultats = moteur.chercher(requete, limite=4, type_source="document")
+    resultats = moteur.chercher(
+        requete, limite=4, type_source="document", source=source or None
+    )
     return json.dumps({"resultats": resultats}, ensure_ascii=False)
 
 

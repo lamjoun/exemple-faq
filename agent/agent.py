@@ -28,7 +28,9 @@ Règles obligatoires :
    - `chercher_documents` pour les questions sur les documents importés ;
    - en cas de doute, appelle les deux outils.
 2. Si le message commence par « (Source : ...) », utilise ce nom comme argument
-   `source` de `chercher_faq` pour limiter la recherche à ce site.
+   `source` de l'outil de recherche adapté pour limiter la recherche à cette source :
+   `chercher_faq` pour un site FAQ, `chercher_documents` pour un document importé
+   (en cas de doute, passe ce nom aux deux outils).
 3. Appuie chaque affirmation sur les extraits reçus et cite tes sources entre
    crochets, par exemple [Football — Règlement du championnat d'Espagne] ou
    [mon-document.pdf].

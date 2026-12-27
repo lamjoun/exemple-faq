@@ -1,10 +1,12 @@
 """Tests du moteur BM25, des sites ajoutés et des documents."""
 
 import io
+import json
 
 import pytest
 from docx import Document
 
+from agent import outils
 from agent.moteur import Moteur, tokeniser
 
 HTML_LOGEMENT = """
@@ -168,3 +170,75 @@ def test_ajouter_document_refuse_taille_format_et_vide(tmp_path):
 def test_tokeniser_retire_accents_et_mots_vides():
     assert tokeniser("Quel est le DÉPÔT de garantie ?") == ["depot", "garantie"]
     assert tokeniser("") == []
+
+
+def test_document_importe_a_des_questions_et_se_filtre_comme_un_site(tmp_path, monkeypatch):
+    m = Moteur(tmp_path)
+    monkeypatch.setattr(outils, "moteur", m)
+
+    contenu_piscine = (
+        "Règlement intérieur de l'association sportive.\n\n"
+        "Quels sont les horaires d'ouverture de la piscine ?\n"
+        "L'accès à la piscine est réservé aux licenciés à jour de cotisation.\n"
+        "Quel est le tarif de la cotisation annuelle ?"
+    ).encode("utf-8")
+    contenu_musculation = (
+        "La salle de musculation est ouverte jusqu'à 22 heures pour les licenciés."
+    ).encode("utf-8")
+    doc_piscine = m.ajouter_document("reglement-piscine.txt", contenu_piscine)
+    doc_musculation = m.ajouter_document("musculation.txt", contenu_musculation)
+
+    # Questions cliquables : les phrases interrogatives du document d'abord,
+    # puis les questions génériques propres au document (jamais « ce site »).
+    assert doc_piscine["questions"] == [
+        "Quels sont les horaires d'ouverture de la piscine ?",
+        "Quel est le tarif de la cotisation annuelle ?",
+        "Quels sont les points clés de ce document ?",
+    ]
+    assert len(doc_musculation["questions"]) == 3
+    assert all("document" in question for question in doc_musculation["questions"])
+    assert all("site" not in question for question in doc_musculation["questions"])
+
+    # Le filtre `source` de chercher_documents limite à un document (nom ou id).
+    sans_filtre = json.loads(outils.chercher_documents("licenciés"))["resultats"]
+    assert {r["source"] for r in sans_filtre} == {"reglement-piscine.txt", "musculation.txt"}
+
+    filtre_piscine = json.loads(
+        outils.chercher_documents("licenciés", source="reglement-piscine.txt")
+    )["resultats"]
+    assert filtre_piscine
+    assert {r["source"] for r in filtre_piscine} == {"reglement-piscine.txt"}
+
+    filtre_musculation = json.loads(
+        outils.chercher_documents("licenciés", source=doc_musculation["id"])
+    )["resultats"]
+    assert filtre_musculation
+    assert {r["source"] for r in filtre_musculation} == {"musculation.txt"}
+
+    # Un site n'est jamais renvoyé par chercher_documents, même sans filtre.
+    assert json.loads(outils.chercher_documents("dépôt de garantie"))["resultats"] == []
+
+
+def test_etat_ancien_sans_questions_complete_les_documents(tmp_path):
+    etat = {
+        "sites_ajoutes": [],
+        "documents": [
+            {
+                "id": "doc-ancien",
+                "nom": "ancien.txt",
+                "type": "txt",
+                "taille": 60,
+                "morceaux": 1,
+                "ajoute_le": "2026-12-27T10:00:00",
+                "textes": ["La piscine est ouverte le lundi. Quel est le tarif de la piscine ?"],
+            }
+        ],
+    }
+    (tmp_path / "etat.json").write_text(json.dumps(etat), encoding="utf-8")
+
+    m = Moteur(tmp_path)
+    document = m.lister_documents()[0]
+    assert document["questions"][0] == "Quel est le tarif de la piscine ?"
+    assert len(document["questions"]) == 3
+    assert "document" in document["questions"][1]
+    assert m.chercher("piscine", type_source="document", source="ancien.txt")

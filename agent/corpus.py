@@ -112,3 +112,9 @@ QUESTIONS_GENERIQUES = [
     "Que dit ce site sur son sujet principal ?",
     "Quelles informations pratiques y trouve-t-on ?",
 ]
+
+QUESTIONS_GENERIQUES_DOCUMENT = [
+    "Quels sont les points clés de ce document ?",
+    "Que dit ce document sur son sujet principal ?",
+    "Quelles informations pratiques contient ce document ?",
+]

@@ -106,8 +106,20 @@ export default function Page() {
     [sites, selection],
   );
 
+  const documentSelectionne = useMemo(
+    () => documents.find((document) => document.id === selection) ?? null,
+    [documents, selection],
+  );
+
+  const sourceSelectionnee = siteSelectionne ?? documentSelectionne;
+
   const suggestions = useMemo(() => {
     if (siteSelectionne) return siteSelectionne.questions;
+    if (documentSelectionne) {
+      return documentSelectionne.questions?.length
+        ? documentSelectionne.questions
+        : QUESTIONS_GENERALES;
+    }
     const base = sites
       .slice(0, 3)
       .map((site) => site.questions[0])
@@ -116,7 +128,7 @@ export default function Page() {
       base.push("Que contient mon document importé ?");
     }
     return base.length > 0 ? base : QUESTIONS_GENERALES;
-  }, [siteSelectionne, sites, documents]);
+  }, [siteSelectionne, documentSelectionne, sites, documents]);
 
   const ajouter = useCallback(async (url: string) => {
     const site = await ajouterSite(url);
@@ -136,6 +148,7 @@ export default function Page() {
   const envoyerDoc = useCallback(async (fichier: File) => {
     const document = await envoyerDocument(fichier);
     setDocuments((precedents) => [...precedents, document]);
+    setSelection(document.id);
   }, []);
 
   const retirerDoc = useCallback(async (id: string) => {
@@ -143,20 +156,24 @@ export default function Page() {
     setDocuments((precedents) =>
       precedents.filter((document) => document.id !== id),
     );
+    setSelection((courante) => (courante === id ? null : courante));
   }, []);
 
   const preparerMessage = useCallback(
     (question: string) =>
-      siteSelectionne
-        ? `(Source : ${siteSelectionne.nom}) ${question}`
+      sourceSelectionnee
+        ? `(Source : ${sourceSelectionnee.nom}) ${question}`
         : question,
-    [siteSelectionne],
+    [sourceSelectionnee],
   );
 
-  const nomsSources = useMemo(
-    () => sites.map((site) => site.nom).sort((a, b) => b.length - a.length),
-    [sites],
-  );
+  const nomsSources = useMemo(() => {
+    const noms = [
+      ...sites.map((site) => site.nom),
+      ...documents.map((document) => document.nom),
+    ];
+    return Array.from(new Set(noms)).sort((a, b) => b.length - a.length);
+  }, [sites, documents]);
   const afficherReponse = useCallback(
     (texte: string) => rendreReponse(texte, nomsSources),
     [nomsSources],
@@ -167,8 +184,8 @@ export default function Page() {
       agentUrl="/api/agent/api"
       titre="FAQ documentaire"
       sousTitre={
-        siteSelectionne
-          ? `Source sélectionnée : ${siteSelectionne.nom}`
+        sourceSelectionnee
+          ? `Source sélectionnée : ${sourceSelectionnee.nom}`
           : "Interroge tous les sites FAQ et les documents importés."
       }
       panneau={
@@ -186,7 +203,7 @@ export default function Page() {
       }
       suggestions={suggestions}
       titreSuggestions={
-        siteSelectionne ? "Questions sur cette source" : "Questions suggérées"
+        sourceSelectionnee ? "Questions sur cette source" : "Questions suggérées"
       }
       messageVide={
         <>
@@ -194,13 +211,13 @@ export default function Page() {
             <strong>Bienvenue dans la FAQ documentaire.</strong>
           </p>
           <p>
-            Choisissez un site dans le panneau de gauche pour afficher ses
-            questions, ou posez directement une question sur l'ensemble des
-            sites et des documents importés.
+            Choisissez un site ou un document dans le panneau de gauche pour
+            afficher ses questions, ou posez directement une question sur
+            l'ensemble des sites et des documents importés.
           </p>
           <p>
             Vous pouvez aussi ajouter l'URL d'un autre site FAQ ou importer un
-            PDF, un DOCX ou un TXT.
+            PDF, un DOCX ou un TXT : ses questions apparaissent dès l'import.
           </p>
         </>
       }
@@ -209,7 +226,9 @@ export default function Page() {
       placeholder={
         siteSelectionne
           ? `Une question sur « ${siteSelectionne.theme} »…`
-          : "Pose ta question sur les sources…"
+          : documentSelectionne
+            ? `Une question sur « ${documentSelectionne.nom} »…`
+            : "Pose ta question sur les sources…"
       }
       messageAttente="Je cherche dans les sources…"
     />
