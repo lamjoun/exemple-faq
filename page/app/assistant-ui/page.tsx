@@ -44,7 +44,68 @@ type ProprietesFil = {
   onErreurChat: (message: string | null) => void;
 };
 
-function TourMessage({ nomsSources }: { nomsSources: string[] }) {
+/**
+ * Régénère la dernière réponse.
+ *
+ * `ActionBarPrimitive.Reload` rejoue la même question avec le même id de
+ * message : le backend AG-UI/ADK la considère comme déjà traitée et répond par
+ * un flux vide. On supprime donc le dernier échange (réponse + question) puis
+ * on réenvoie la question, ce qui lui attribue un nouvel id et déclenche une
+ * vraie nouvelle réponse.
+ */
+function BoutonRegenerer({
+  onErreurChat,
+}: {
+  onErreurChat: (message: string | null) => void;
+}) {
+  const aui = useAui();
+  const running = useAuiState((s) => s.thread.isRunning);
+
+  async function regenerer() {
+    if (running) return;
+    onErreurChat(null);
+    const messages = aui.thread.getState().messages;
+    let indexAssistant = -1;
+    let indexUtilisateur = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant" && indexAssistant === -1) {
+        indexAssistant = i;
+      }
+      if (messages[i].role === "user" && indexAssistant !== -1) {
+        indexUtilisateur = i;
+        break;
+      }
+    }
+    if (indexAssistant === -1 || indexUtilisateur === -1) return;
+    const messageUtilisateur = messages[indexUtilisateur];
+    const texte = messageUtilisateur.parts
+      .map((part) => (part.type === "text" ? part.text : ""))
+      .join("");
+    if (!texte.trim()) return;
+    await aui.thread.message({ id: messages[indexAssistant].id }).delete();
+    await aui.thread.message({ id: messageUtilisateur.id }).delete();
+    aui.thread.append(texte);
+  }
+
+  return (
+    <button
+      type="button"
+      className="aui-action"
+      onClick={() => void regenerer()}
+      disabled={running}
+    >
+      Régénérer
+    </button>
+  );
+}
+
+function TourMessage({
+  nomsSources,
+  onErreurChat,
+}: {
+  nomsSources: string[];
+  onErreurChat: (message: string | null) => void;
+}) {
   return (
     <MessagePrimitive.Root className="aui-tour">
       <MessagePrimitive.If user>
@@ -78,9 +139,9 @@ function TourMessage({ nomsSources }: { nomsSources: string[] }) {
           >
             Copier
           </ActionBarPrimitive.Copy>
-          <ActionBarPrimitive.Reload className="aui-action">
-            Régénérer
-          </ActionBarPrimitive.Reload>
+          <MessagePrimitive.If last>
+            <BoutonRegenerer onErreurChat={onErreurChat} />
+          </MessagePrimitive.If>
         </ActionBarPrimitive.Root>
       </MessagePrimitive.If>
     </MessagePrimitive.Root>
@@ -149,7 +210,12 @@ function FilAssistantUI({
             </div>
           </AuiIf>
           <ThreadPrimitive.Messages>
-            {() => <TourMessage nomsSources={nomsSources} />}
+            {() => (
+              <TourMessage
+                nomsSources={nomsSources}
+                onErreurChat={onErreurChat}
+              />
+            )}
           </ThreadPrimitive.Messages>
           {running && (
             <p className="aui-attente" role="status">
