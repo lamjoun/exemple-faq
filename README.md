@@ -52,6 +52,7 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 ## Architecture
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "16px"}, "flowchart": {"useMaxWidth": false, "htmlLabels": true, "nodeSpacing": 40, "rankSpacing": 60, "padding": 14}}}%%
 flowchart LR
     subgraph NAV["Navigateur"]
         PAGE["page.tsx<br/>Discussion + PanneauSources"]
