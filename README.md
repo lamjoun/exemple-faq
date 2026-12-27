@@ -472,8 +472,22 @@ Copy-Item -Recurse -Force ..\brique-chat\src page\chat
 | v0.2.0 | agent ADK + BM25 + 5 FAQ + ajout de sites par URL + documents PDF/DOCX/TXT + réponses citées + panneau Sources + route Next `creerRoute` + persistance `data/etat.json` + 44 tests + README complet |
 | v0.1.0 | première version : agent ADK minimal, page Next pointant en direct sur l'agent, sans ajout de site ni document |
 
-**Suite prévue** : spike **assistant-ui** sur la branche `spike/assistant-ui`, avec une
-seule page supplémentaire `/assistant-ui` branchée sur le même client AG-UI, la même route
-`creerRoute` et le même index — sans modifier `brique-chat`. Verdict consigné dans le
-pilotage local : concluant → garder/fusionner comme démo optionnelle ; non concluant →
-supprimer la branche.
+**Spike assistant-ui (branche `spike/assistant-ui`)** — testé et validé le 27/12/2026.
+assistant-ui se plugge avec succès sur le même client AG-UI et la même route `creerRoute`.
+La page `/assistant-ui` utilise les composants natifs (`AssistantRuntimeProvider`,
+`ThreadPrimitive`, `MessagePrimitive`, `ComposerPrimitive`, `ActionBarPrimitive`) branchés
+sur `useAgUiRuntime` + `HttpAgent` pointant sur `/api/agent/api`. `tsc --noEmit` et
+`npm run build` passent.
+
+- **Page existante** : http://localhost:3000/ (interface `Discussion`, v0.2.1)
+- **Page spike** : http://localhost:3000/assistant-ui (composants assistant-ui)
+- **Fonctionnalité mise en évidence** : la barre d'actions `ActionBarPrimitive` fournit
+  **Copier** et **Régénérer** sur chaque réponse — absents de `Discussion`.
+- **Parité avec `/`** : panneau Sources, suggestions, citations en pastilles (via
+  `page/app/rendu.tsx` partagé), préfixe `(Source : …)`, bouton Arrêter, erreurs.
+- **Dépendances ajoutées** : `@assistant-ui/react`, `@assistant-ui/react-ag-ui`
+  (`@ag-ui/client@1.0.5` reste épinglé ; vérifier `npm ls @ag-ui/client`).
+- **Fichiers ajoutés** : `page/app/assistant-ui/page.tsx`, `page/app/assistant-ui/assistant-ui.css`,
+  `page/app/rendu.tsx` (extraction de `rendreReponse` de `page.tsx`, importée par `/` et
+  `/assistant-ui`).
+- **Verdict** : à consigner dans `PILOTAGE.md` §7 (voir `SPIKE-assistant-ui.md`).
