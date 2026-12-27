@@ -1,87 +1,436 @@
 # exemple-faq
 
-Exemple évolué qui teste la brique [`brique-chat`](https://github.com/lamjoun/brique-chat)
-(copiée dans `page/chat/`) : **conversation guidée par source**.
+Exemple complet et évolué qui teste la brique
+[`brique-chat`](https://github.com/lamjoun/brique-chat) de bout en bout : une
+**FAQ documentaire** où l'on interroge 5 sites FAQ, des sites ajoutés par URL et des
+documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 
-- **5 sites FAQ statiques** embarqués (football, santé, impôts, logement, travail)
-- **Ajout de sites** par URL depuis l'interface (`POST /sites`) : récupération HTTPS,
-  extraction du texte, questions cliquables proposées automatiquement
-- **Import de documents** PDF, DOCX, TXT (`POST /documents`), 10 Mo maximum
-- **Recherche BM25** lexicale en Python pur (aucun embeddings, aucun service externe)
-- **Agent ADK + DeepSeek** avec outils `chercher_faq`, `chercher_documents`, `lister_sources`
-- **Réponses citées** (`[Nom de la source]`) et mises en forme dans le chat
-- La page passe par la route Next `creerRoute` (`/api/agent/api`) : elle n'appelle jamais
-  l'agent AG-UI en direct
+> **Version 0.2.0** (page et agent) · Dépôt privé · **44 tests** pytest · build Next.js OK
+> Brique consommée par copie dans `page/chat/` (aucune dépendance npm interne).
+
+## Sommaire
+
+- [En bref](#en-bref)
+- [Architecture](#architecture)
+- [Fonctionnement du chat](#fonctionnement-du-chat)
+- [Arborescence](#arborescence)
+- [Prérequis](#prérequis)
+- [Installation et lancement](#installation-et-lancement)
+- [Guide d'utilisation](#guide-dutilisation)
+- [Configuration](#configuration)
+- [API du serveur](#api-du-serveur)
+- [Garde-fous et limites](#garde-fous-et-limites)
+- [Données et persistance](#données-et-persistance)
+- [Tests et commandes](#tests-et-commandes)
+- [Dépannage](#dépannage)
+- [Lien avec la brique](#lien-avec-la-brique)
+- [Versions et suite](#versions-et-suite)
+
+## En bref
+
+- **5 sites FAQ statiques** embarqués : football (Liga), santé (Ameli), impôts, logement,
+  travail (`agent/corpus.py`).
+- **Ajout de sites par URL** depuis le panneau Sources : téléchargement de la page,
+  extraction du texte utile, **3 questions cliquables** générées automatiquement (ou
+  questions génériques de repli), site **supprimable**.
+- **Import de documents** PDF, DOCX et TXT (10 Mo maximum), interrogeables comme les sites,
+  supprimables.
+- **Recherche BM25 lexicale en Python pur** : stopwords français, tokenisation sans accents,
+  aucun embeddings, aucun service externe.
+- **Agent Google ADK + LiteLLM + DeepSeek** avec trois outils : `chercher_faq`,
+  `chercher_documents`, `lister_sources`.
+- **Réponses citées** `[Nom de la source]` et mises en forme dans le chat (citations en
+  pastilles, gras, listes).
+- **Le chat passe par la route Next `creerRoute`** (`/api/agent/api`) : le navigateur
+  n'appelle jamais l'agent AG-UI en direct.
+- **Persistance locale** dans `data/etat.json`, hors Git.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph NAV["Navigateur"]
+        PAGE["page.tsx<br/>Discussion + PanneauSources"]
+        UI["sources.tsx<br/>ajout URL · upload · suppression"]
+        CHAT["page/chat/<br/>brique-chat v0.2.0 (copie)"]
+        PAGE --- CHAT
+        PAGE --- UI
+    end
+
+    subgraph NEXT["Next.js (port 3000)"]
+        ROUTE["/api/agent/[moteur]<br/>creerRoute"]
+    end
+
+    subgraph PY["Agent FastAPI (port 8080)"]
+        AGUI["POST /invocations/api<br/>AG-UI · SSE"]
+        ADK["Agent ADK<br/>deepseek-flash + LiteLLM"]
+        OUTILS["chercher_faq<br/>chercher_documents<br/>lister_sources"]
+        SOURCES["/sites · /documents · /sources<br/>/ping"]
+        MOTEUR["Moteur BM25<br/>sites + documents"]
+        ETAT[("data/etat.json<br/>hors Git")]
+    end
+
+    CHAT -->|"POST /api/agent/api"| ROUTE
+    ROUTE -->|"POST /invocations/api"| AGUI
+    AGUI --> ADK --> OUTILS --> MOTEUR
+    UI -->|"GET/POST/DELETE<br/>NEXT_PUBLIC_AGENT_URL"| SOURCES
+    SOURCES --> MOTEUR
+    MOTEUR <--> ETAT
+```
+
+Deux flux distincts :
+
+| Flux | Chemin | Rôle |
+|---|---|---|
+| **Chat** | Navigateur → `/api/agent/api` (route Next `creerRoute`) → `POST /invocations/api` (AG-UI) → agent ADK → outils → BM25 | questions, réponses streamées et citées |
+| **Sources** | Navigateur → `http://127.0.0.1:8080` (`/sites`, `/documents`, `/sources`) | ajout de site, import de document, suppression |
+
+### Cycle d'une question
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Utilisateur
+    participant D as Discussion (brique)
+    participant R as /api/agent/api (creerRoute)
+    participant A as Agent AG-UI (/invocations/api)
+    participant T as Outils ADK
+    participant M as Moteur BM25
+    U->>D: clic sur une question ou saisie
+    D->>R: POST message (+ préfixe de source éventuel)
+    R->>A: relais AG-UI en streaming
+    A->>T: chercher_faq / chercher_documents
+    T->>M: recherche lexicale (limitée à la source si fournie)
+    M-->>T: extraits + scores + noms des sources
+    T-->>A: extraits cités
+    A-->>R: TEXT_MESSAGE_CONTENT (réponse + citation)
+    R-->>D: flux SSE relayé
+    D-->>U: réponse affichée, citations en pastilles
+```
+
+### Cycle « ajouter un site par URL »
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Utilisateur
+    participant P as PanneauSources
+    participant S as FastAPI /sites
+    participant M as Moteur BM25
+    participant W as Site public
+    U->>P: URL + Ajouter
+    P->>S: POST /sites { url }
+    S->>M: verifier_url_publique(url)
+    M->>W: GET (httpx, timeout 8 s, max 2 Mo, 5 redirections)
+    W-->>M: HTML
+    M->>M: extraction du texte, découpage, 3 questions, index BM25
+    M-->>S: site indexé (id, nom, questions…)
+    S-->>P: 201 site
+    P-->>U: site sélectionné, questions cliquables, bouton ×
+```
+
+## Fonctionnement du chat
+
+1. **Sélection de source** : si un site est sélectionné dans le panneau, la page préfixe le
+   message par `(Source : <nom du site>)` grâce à `preparerMessage` de la brique.
+2. **Agent** : les instructions demandent au modèle d'appeler toujours un outil de recherche
+   et d'utiliser ce nom comme argument `source` pour limiter `chercher_faq`.
+3. **Outils** : `chercher_faq(requete, source="")`, `chercher_documents(requete)` et
+   `lister_sources()`. La recherche BM25 renvoie les meilleurs extraits (4 par défaut) avec
+   le nom de leur source.
+4. **Réponse citée** : le modèle doit appuyer chaque affirmation sur les extraits et citer
+   entre crochets, par exemple `[Logement — Location et dépôt de garantie]` ou
+   `[reglement-club.pdf]`. S'il ne trouve rien, il le dit explicitement.
+5. **Rendu** : `rendreTexte` de la page transforme les `[citations]` et les noms de sources
+   en pastilles `.citation`, les `**gras**` en `<strong>` et les lignes en paragraphes.
+   Les suggestions affichées sont les 3 questions du site sélectionné (ou un mélange des
+   sites + « Que contient mon document importé ? »).
 
 ## Arborescence
 
 ```text
-agent/
-  corpus.py       les 5 sites FAQ statiques
-  extraction.py   PDF / DOCX / TXT / HTML, découpage, validation d'URL
-  moteur.py       index BM25, sites ajoutés, documents, persistance data/etat.json
-  outils.py       outils ADK (chercher_faq, chercher_documents, lister_sources)
-  agent.py        agent ADK + instructions de citation
-  serveur.py      FastAPI : AG-UI /invocations/api + API /sites et /documents
-page/
-  app/page.tsx    page FAQ (Discussion + panneau Sources)
-  app/sources.tsx panneau Sources (sites, ajout d'URL, documents)
-  app/api.ts      appels à l'API des sources
-  app/api/agent/[moteur]/route.ts   route Next créée par creerRoute
-  chat/           copie de la brique brique-chat/src
-tests/            tests pytest (extraction, BM25, API)
-data/             généré au runtime (hors Git)
+exemple-faq/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── .gitattributes
+├── agent/
+│   ├── corpus.py       5 sites FAQ statiques + questions génériques de repli
+│   ├── extraction.py   PDF / DOCX / TXT / HTML, découpage, questions, validation d'URL
+│   ├── moteur.py       index BM25, sites ajoutés, documents, persistance data/etat.json
+│   ├── outils.py       outils ADK (chercher_faq, chercher_documents, lister_sources)
+│   ├── agent.py        agent ADK + instructions de citation
+│   └── serveur.py      FastAPI : AG-UI /invocations/api + API /sites, /documents, /sources
+├── page/
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── .env.example
+│   ├── app/
+│   │   ├── page.tsx        Discussion + PanneauSources + suggestions + rendu des citations
+│   │   ├── sources.tsx     panneau Sources (sites, ajout d'URL, documents)
+│   │   ├── api.ts          appels à l'API des sources (NEXT_PUBLIC_AGENT_URL)
+│   │   ├── globals.css     styles de la page et du panneau Sources
+│   │   ├── layout.tsx      métadonnées et lang="fr"
+│   │   ├── icon.svg        icône de l'application
+│   │   ├── favicon.ico
+│   │   └── api/agent/[moteur]/route.ts   route Next créée par creerRoute
+│   └── chat/               copie de brique-chat/src (useAgent, Discussion,
+│                           discussion.css, Graphique, reponse, creerRoute, index)
+├── tests/
+│   ├── conftest.py
+│   ├── test_extraction.py  PDF, DOCX, TXT, HTML, découpage, questions, URL
+│   ├── test_moteur.py      BM25, filtres, sites ajoutés, documents, persistance
+│   ├── test_api.py         TestClient FastAPI (/sites, /documents, /sources, AG-UI)
+│   └── fixtures/           reglement-club.txt / .pdf / .docx (essais manuels)
+└── data/                   créé au runtime : etat.json (hors Git)
 ```
 
-## Lancer en local
+## Prérequis
+
+| Outil | Version | Remarque |
+|---|---|---|
+| Python | 3.12+ | avec `pip` |
+| Node.js / npm | 22+ / 10+ | Next.js 16 |
+| Clé API DeepSeek | — | `DEEPSEEK_API_KEY` ; tout modèle compatible LiteLLM peut être choisi via `AGENT_MODELE` |
+
+Les commandes ci-dessous sont données pour **PowerShell** (Windows). Sur macOS/Linux,
+remplacer `$env:VAR="…"`, `.venv\Scripts\python.exe` et `Copy-Item` par `export VAR=…`,
+`.venv/bin/python` et `cp`.
+
+## Installation et lancement
+
+### 1. Agent (port 8080)
 
 ```powershell
-# Agent (port 8080)
-$env:DEEPSEEK_API_KEY="sk-..."
-python agent\serveur.py
+cd exemple-faq
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 
-# Page (port 3000)
-cd page
+$env:DEEPSEEK_API_KEY = "sk-..."
+python agent\serveur.py
+```
+
+Vérification dans un autre terminal :
+
+```powershell
+curl.exe -s http://127.0.0.1:8080/ping
+# {"status":"Healthy"}
+```
+
+### 2. Page Next.js (port 3000)
+
+```powershell
+cd exemple-faq\page
+Copy-Item .env.example .env.local   # renseigner AGENT_URL et NEXT_PUBLIC_AGENT_URL
 npm install
 npm run dev
 ```
 
-`page/.env.local` (voir `.env.example`) :
+`.env.local` :
 
 ```env
 AGENT_URL=http://127.0.0.1:8080/invocations
 NEXT_PUBLIC_AGENT_URL=http://127.0.0.1:8080
 ```
 
-## Tests
+Ouvrir **http://localhost:3000**.
+
+> `DEEPSEEK_API_KEY` reste dans l'environnement de l'agent : la page n'en a pas besoin.
+> `AGENT_URL` sert à la route Next `creerRoute` (côté serveur) ; `NEXT_PUBLIC_AGENT_URL`
+> sert au navigateur pour le panneau Sources.
+
+### Démarrage rapide
+
+| Terminal | Commande |
+|---|---|
+| 1 — agent | `cd exemple-faq; $env:DEEPSEEK_API_KEY="sk-..."; python agent\serveur.py` |
+| 2 — page | `cd exemple-faq\page; npm run dev` |
+| Navigateur | http://localhost:3000 |
+
+## Guide d'utilisation
+
+### Panneau Sources (gauche)
+
+- **Toutes les sources** : interroge les 5 sites, les sites ajoutés et les documents.
+- **Choisir un site** : le filtre pour les questions suivantes et affiche ses 3 questions
+  cliquables dans le chat.
+- **Ajouter un site** : saisir une URL publique (`https://…`) puis **Ajouter**. Le site est
+  téléchargé, indexé, sélectionné et ajouté à la liste avec la mention « ajouté » ; un
+  bouton **×** permet de le retirer. Les 5 sites de départ ne sont pas supprimables.
+- **Documents** : choisir un fichier `.pdf`, `.docx` ou `.txt` (10 Mo max) puis **Importer
+  le document**. Il apparaît dans la liste avec son type, son nombre d'extraits et un
+  bouton **×** pour le retirer.
+
+### Discussion (droite)
+
+- **Questions suggérées** : cliquables, elles changent selon le site sélectionné.
+- **Champ libre** : poser n'importe quelle question puis **Demander**.
+- **Arrêter** : annule la réponse en cours (le flux est interrompu côté route Next).
+- **Recommencer** : vide le fil et revient à l'écran d'accueil.
+- **Réponses** : streamées en direct, avec citations en pastilles.
+
+### Parcours de test conseillé
+
+1. Cliquer une question suggérée (ex. « Quel est le montant maximal du dépôt de garantie ? »)
+   → réponse citée `[Logement — Location et dépôt de garantie]`.
+2. Ajouter `https://www.banque-france.fr/foire-aux-questions` ou
+   `https://www.demarches-simplifiees.fr/faq` → 3 questions cliquables apparaissent.
+3. Importer `tests/fixtures/reglement-club.pdf` (ou `.docx` / `.txt`), puis demander :
+   « Quel est le tarif de la cotisation annuelle et quels sont les horaires de la piscine ? »
+   → réponse citée `[reglement-club.pdf]`.
+4. Tester les erreurs : ajouter `http://127.0.0.1:8080/ping` (adresse interne refusée) ou
+   deux fois la même URL (doublon refusé).
+5. Supprimer le site ajouté et les documents avec **×** : retour à 5 sites et 0 document.
+
+## Configuration
+
+### Agent (variables d'environnement)
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | — | clé du modèle (obligatoire pour répondre) |
+| `AGENT_MODELE` | `deepseek/deepseek-flash` | modèle LiteLLM (`fournisseur/modele`) |
+| `AGENT_HOTE` | `127.0.0.1` | interface d'écoute FastAPI |
+| `AGENT_PORT` | `8080` | port du serveur |
+| `FAQ_DATA_DIR` | `exemple-faq/data` | dossier de persistance (`etat.json`) |
+
+### Page (`.env.local`)
+
+| Variable | Défaut dans le code | Rôle |
+|---|---|---|
+| `AGENT_URL` | `http://127.0.0.1:8080/invocations` | base utilisée par `creerRoute` ; le moteur `api` est ajouté en suffixe |
+| `NEXT_PUBLIC_AGENT_URL` | `http://127.0.0.1:8080` | base appelée par le navigateur pour `/sites`, `/documents`, `/sources` |
+
+Après modification de `NEXT_PUBLIC_AGENT_URL`, relancer `npm run dev` (ou reconstruire).
+
+## API du serveur
+
+| Méthode | Route | Corps | Réponse |
+|---|---|---|---|
+| `GET` | `/ping` | — | `{"status":"Healthy"}` |
+| `GET` | `/sources` | — | `{"sites":[…],"documents":[…]}` |
+| `GET` | `/sites` | — | `{"sites":[…]}` |
+| `POST` | `/sites` | `{"url":"https://…","nom":"optionnel"}` | `201` site indexé (`id`, `nom`, `url`, `theme`, `questions`, `ajoute`, `morceaux`) ; `400` si URL refusée, doublon, page illisible ou trop lourde |
+| `DELETE` | `/sites/{id}` | — | `{"ok":true}` ; `400` pour un site de départ ; `404` inconnu |
+| `GET` | `/documents` | — | `{"documents":[…]}` |
+| `POST` | `/documents` | multipart `fichier` | `201` document (`id`, `nom`, `type`, `taille`, `morceaux`, `ajoute_le`) ; `400` si format, taille ou texte invalide |
+| `DELETE` | `/documents/{id}` | — | `{"ok":true}` ; `404` inconnu |
+| `POST` | `/invocations/api` | JSON AG-UI | flux SSE AG-UI (utilisé par la route Next, pas par le navigateur) |
+
+Exemples :
 
 ```powershell
-# Depuis la racine de exemple-faq (44 tests : extraction, BM25, API)
-python -m pytest tests -q
+# Ajouter un site
+curl.exe -s -X POST http://127.0.0.1:8080/sites `
+  -H "Content-Type: application/json" `
+  -d '{\"url\":\"https://www.demarches-simplifiees.fr/faq\"}'
 
-# Page
-cd page
-npm run typecheck
-npm run build
+# Importer un document
+curl.exe -s -X POST http://127.0.0.1:8080/documents `
+  -F "fichier=@tests/fixtures/reglement-club.pdf"
+
+# Lister les sources
+curl.exe -s http://127.0.0.1:8080/sources
 ```
 
-## API du serveur documentaire
+CORS est ouvert pour le développement aux origines `http://localhost:3000`,
+`http://127.0.0.1:3000`, `http://localhost:3001` et `http://127.0.0.1:3001`.
 
-| Méthode | Route | Rôle |
+## Garde-fous et limites
+
+| Sujet | Règle |
+|---|---|
+| Schéma d'URL | `http` ou `https` uniquement ; sans schéma, `https://` est ajouté |
+| Adresses internes | refusées : `localhost`, `127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `[::1]`, IP privées / réservées / multicast, hôtes `.local`, `.internal`, noms sans point |
+| Téléchargement de page | HTML/XML uniquement, **2 Mo** max, **8 s** de délai (connexion 5 s), **5** redirections max ; erreurs HTTP, timeout et page sans texte → message lisible |
+| Site ajouté | **une seule page** indexée (pas de crawl), découpée en extraits d'environ 900 caractères ; 3 questions extraites des phrases interrogatives (10–120 caractères, dédupliquées) ou questions génériques de repli ; doublon d'URL refusé |
+| Sites de départ | les 5 FAQ statiques ne peuvent pas être supprimées |
+| Documents | `.pdf`, `.docx`, `.txt` uniquement ; **10 Mo** max ; texte vide ou illisible refusé ; PDF scannés sans couche texte non pris en charge (pas d'OCR) |
+| Recherche | BM25 lexical pur Python, 4 extraits par défaut ; pas d'embeddings, pas de recherche sémantique |
+| Stockage | `data/etat.json` local (les textes des extraits y sont stockés pour reconstruire l'index au démarrage) |
+| Démo locale | pas d'authentification ; l'agent écoute sur `127.0.0.1` par défaut |
+
+## Données et persistance
+
+- Les **5 sites de départ** viennent de `agent/corpus.py` et ne sont jamais écrits dans
+  `data/`.
+- Les **sites ajoutés** et les **documents importés** (avec leurs textes découpés) sont
+  enregistrés dans `data/etat.json` à chaque ajout ou suppression, puis rechargés au
+  démarrage.
+- **Réinitialiser** : arrêter l'agent, supprimer `data/etat.json` (ou le dossier `data/`),
+  relancer l'agent → retour aux 5 sites et 0 document.
+- `data/`, `.env.local`, `node_modules/`, `.next/`, `__pycache__/`, `.pytest_cache/` sont
+  ignorés par Git.
+
+## Tests et commandes
+
+Toutes les commandes se lancent depuis la **racine du dépôt** (disque local de préférence,
+pas un partage réseau) :
+
+```powershell
+# Tests Python : 44 tests (extraction, BM25/sites/documents, API FastAPI)
+python -m pytest tests -q
+
+# Page Next.js
+cd page
+npm run typecheck      # tsc --noEmit
+npm run build          # build de production
+npm run dev            # serveur de développement, port 3000
+```
+
+- Les tests Python n'appellent **jamais** le LLM et **jamais** le réseau : le moteur utilise
+  un dossier temporaire (`tmp_path`) et `_telecharger_page` est remplacé par un HTML de test ;
+  l'API est testée avec `fastapi.testclient.TestClient` (clé DeepSeek factice dans
+  `tests/conftest.py`).
+- `tests/fixtures/` contient trois fichiers du même règlement (TXT, PDF, DOCX) pour les
+  essais manuels dans le navigateur ; les tests fabriquent leurs propres échantillons.
+- Le build Next.js 16 peut réécrire `page/tsconfig.json` (ajout de `allowJs`,
+  `incremental`, `.next/types`, `plugins`) : c'est normal.
+
+## Dépannage
+
+| Symptôme | Cause probable | Solution |
 |---|---|---|
-| `GET` | `/ping` | santé |
-| `GET` | `/sources` | sites + documents |
-| `GET` | `/sites` | liste des sites |
-| `POST` | `/sites` | `{ "url": "https://..." }` → site indexé + questions |
-| `DELETE` | `/sites/{id}` | retire un site ajouté (les 5 de départ sont protégés) |
-| `GET` | `/documents` | liste des documents |
-| `POST` | `/documents` | upload multipart `fichier` (PDF/DOCX/TXT) |
-| `DELETE` | `/documents/{id}` | retire un document |
-| `POST` | `/invocations/api` | endpoint AG-UI utilisé par la route Next |
+| Le panneau affiche « Serveur documentaire injoignable (http://127.0.0.1:8080) » | agent arrêté ou `NEXT_PUBLIC_AGENT_URL` incorrect | lancer `python agent\serveur.py`, vérifier `GET /ping`, relancer `npm run dev` après modification de `.env.local` |
+| Le chat répond `502 agent injoignable` ou « je n'arrive pas à répondre » | agent arrêté ou `AGENT_URL` incorrecte | vérifier `AGENT_URL=http://127.0.0.1:8080/invocations` (sans `/api` à la fin) |
+| Erreur CORS dans la console du navigateur | page servie sur un autre port que 3000/3001 | lancer `npm run dev` (port 3000) ou ajouter l'origine dans `serveur.py` |
+| L'agent démarre mais ne répond pas | `DEEPSEEK_API_KEY` absente ou invalide | relancer l'agent avec `$env:DEEPSEEK_API_KEY="sk-..."` |
+| « Le site a répondu avec le code HTTP 403/404 » | site protégé ou inexistant | essayer une autre page FAQ publique |
+| « La page ne contient pas de texte exploitable » | page rendue uniquement en JavaScript ou composée de liens/scripts | essayer une page HTML statique avec le contenu dans `<main>` ou `<article>` |
+| Le site ajouté n'est pas une FAQ | la page est un sommaire de liens | l'extraction n'indexe que la page fournie ; préférer une page qui contient les réponses |
+| « PDF illisible » ou document vide | PDF scanné sans couche texte, ou fichier vide | utiliser un PDF avec texte, un DOCX ou un TXT |
+| Port 8080 ou 3000 déjà utilisé | ancien processus | `Get-NetTCPConnection -LocalPort 8080` puis `Stop-Process -Id <pid> -Force` |
+| Les tests pytest échouent à l'import | mauvaise racine | lancer `python -m pytest tests -q` depuis la racine `exemple-faq` |
+| Le build Next réécrit `tsconfig.json` | comportement de Next.js 16 | accepter les modifications ou les committer |
 
-Garde-fous : URL `http(s)` publiques uniquement (adresses internes refusées), page limitée
-à 2 Mo et 8 s, document limité à 10 Mo.
+## Lien avec la brique
 
-## Mettre à jour la copie de la brique
+- `page/chat/` est une **copie** de `brique-chat/src` (v0.2.0) : `useAgent`, `Discussion`,
+  `discussion.css`, `Graphique`, `reponse.ts`, `creerRoute`, `index.ts`.
+- La page consomme la brique par imports relatifs :
+  `import { Discussion } from "../chat/react/Discussion"`.
+- La route Next `app/api/agent/[moteur]/route.ts` est créée par `creerRoute` avec
+  `moteurs: ["api"]` et `urlAgent: process.env.AGENT_URL`.
+- Pour mettre à jour la copie après une évolution de la brique :
 
-Après une modification dans `brique-chat/src`, recopier le contenu dans `page/chat/`.
+```powershell
+Remove-Item -Recurse -Force page\chat
+Copy-Item -Recurse -Force ..\brique-chat\src page\chat
+```
+
+- Ne pas modifier `page/chat/` directement : les corrections vont dans `brique-chat`, puis
+  sont recopiées.
+
+## Versions et suite
+
+| Version | Contenu |
+|---|---|
+| **v0.2.0** | agent ADK + BM25 + 5 FAQ + ajout de sites par URL + documents PDF/DOCX/TXT + réponses citées + panneau Sources + route Next `creerRoute` + persistance `data/etat.json` + 44 tests + README complet |
+| v0.1.0 | première version : agent ADK minimal, page Next pointant en direct sur l'agent, sans ajout de site ni document |
+
+**Suite prévue** : spike **assistant-ui** sur la branche `spike/assistant-ui`, avec une
+seule page supplémentaire `/assistant-ui` branchée sur le même client AG-UI, la même route
+`creerRoute` et le même index — sans modifier `brique-chat`. Verdict consigné dans le
+pilotage local : concluant → garder/fusionner comme démo optionnelle ; non concluant →
+supprimer la branche.
