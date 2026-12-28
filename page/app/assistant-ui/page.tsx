@@ -14,7 +14,7 @@ import {
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { HttpAgent } from "@ag-ui/client";
 import { PanneauSources } from "../sources";
-import { rendreReponse } from "../rendu";
+import { rendreReponse, type SourceCitation } from "../rendu";
 import {
   chargerSources,
   ajouterSite,
@@ -37,7 +37,7 @@ const MESSAGE_ERREUR =
 
 type ProprietesFil = {
   suggestions: string[];
-  nomsSources: string[];
+  sourcesCitations: SourceCitation[];
   preparerMessage: (question: string) => string;
   placeholder: string;
   erreurChat: string | null;
@@ -100,10 +100,10 @@ function BoutonRegenerer({
 }
 
 function TourMessage({
-  nomsSources,
+  sourcesCitations,
   onErreurChat,
 }: {
-  nomsSources: string[];
+  sourcesCitations: SourceCitation[];
   onErreurChat: (message: string | null) => void;
 }) {
   return (
@@ -119,7 +119,9 @@ function TourMessage({
         <div className="aui-reponse">
           <MessagePrimitive.Parts
             components={{
-              Text: ({ text }) => <>{rendreReponse(text, nomsSources)}</>,
+              Text: ({ text }) => (
+                <>{rendreReponse(text, sourcesCitations)}</>
+              ),
             }}
           />
         </div>
@@ -150,7 +152,7 @@ function TourMessage({
 
 function FilAssistantUI({
   suggestions,
-  nomsSources,
+  sourcesCitations,
   preparerMessage,
   placeholder,
   erreurChat,
@@ -212,7 +214,7 @@ function FilAssistantUI({
           <ThreadPrimitive.Messages>
             {() => (
               <TourMessage
-                nomsSources={nomsSources}
+                sourcesCitations={sourcesCitations}
                 onErreurChat={onErreurChat}
               />
             )}
@@ -314,12 +316,22 @@ export default function AssistantUIPage() {
     return base.length > 0 ? base : QUESTIONS_GENERALES;
   }, [siteSelectionne, documentSelectionne, sites, documents]);
 
-  const nomsSources = useMemo(() => {
-    const noms = [
-      ...sites.map((site) => site.nom),
-      ...documents.map((document) => document.nom),
+  const sourcesCitations = useMemo<SourceCitation[]>(() => {
+    const liste: SourceCitation[] = [
+      ...sites.map((site) => ({ nom: site.nom, url: site.url })),
+      ...documents.map((document) => ({
+        nom: document.nom,
+        onClic: () => setSelection(document.id),
+      })),
     ];
-    return Array.from(new Set(noms)).sort((a, b) => b.length - a.length);
+    const vues = new Set<string>();
+    return liste
+      .filter((source) => {
+        if (vues.has(source.nom)) return false;
+        vues.add(source.nom);
+        return true;
+      })
+      .sort((a, b) => b.nom.length - a.nom.length);
   }, [sites, documents]);
 
   const preparerMessage = (question: string) =>
@@ -384,7 +396,7 @@ export default function AssistantUIPage() {
           </header>
           <FilAssistantUI
             suggestions={suggestions}
-            nomsSources={nomsSources}
+            sourcesCitations={sourcesCitations}
             preparerMessage={preparerMessage}
             placeholder={
               siteSelectionne

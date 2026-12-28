@@ -129,8 +129,10 @@ flowchart TB
    `[reglement-club.pdf]`. S'il ne trouve rien, il le dit explicitement.
 5. **Rendu** : `rendreTexte` de la page transforme les `[citations]` et les noms de sources
    (sites et documents) en pastilles `.citation`, les `**gras**` en `<strong>` et les lignes
-   en paragraphes. Les suggestions affichées sont les 3 questions de la source sélectionnée
-   (site ou document), ou un mélange des sites + « Que contient mon document importé ? ».
+   en paragraphes. Les pastilles sont **cliquables** : un site ouvre son URL dans un nouvel
+   onglet, un document importé le sélectionne dans le panneau Sources. Les suggestions
+   affichées sont les 3 questions de la source sélectionnée (site ou document), ou un mélange
+   des sites + « Que contient mon document importé ? ».
 
 ## Recherche et RAG (PDF et URL)
 

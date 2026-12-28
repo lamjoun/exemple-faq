@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Discussion } from "../chat/react/Discussion";
 import { PanneauSources } from "./sources";
-import { rendreReponse } from "./rendu";
+import { rendreReponse, type SourceCitation } from "./rendu";
 import {
   API_AGENT,
   ajouterSite,
@@ -114,16 +114,26 @@ export default function Page() {
     [sourceSelectionnee],
   );
 
-  const nomsSources = useMemo(() => {
-    const noms = [
-      ...sites.map((site) => site.nom),
-      ...documents.map((document) => document.nom),
+  const sourcesCitations = useMemo<SourceCitation[]>(() => {
+    const liste: SourceCitation[] = [
+      ...sites.map((site) => ({ nom: site.nom, url: site.url })),
+      ...documents.map((document) => ({
+        nom: document.nom,
+        onClic: () => setSelection(document.id),
+      })),
     ];
-    return Array.from(new Set(noms)).sort((a, b) => b.length - a.length);
+    const vues = new Set<string>();
+    return liste
+      .filter((source) => {
+        if (vues.has(source.nom)) return false;
+        vues.add(source.nom);
+        return true;
+      })
+      .sort((a, b) => b.nom.length - a.nom.length);
   }, [sites, documents]);
   const afficherReponse = useCallback(
-    (texte: string) => rendreReponse(texte, nomsSources),
-    [nomsSources],
+    (texte: string) => rendreReponse(texte, sourcesCitations),
+    [sourcesCitations],
   );
 
   return (

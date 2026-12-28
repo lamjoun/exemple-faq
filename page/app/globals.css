@@ -303,3 +303,23 @@ input {
   color: #7b879c;
   font-size: 0.8rem;
 }
+
+/* Citations cliquables : lien vers un site, bouton pour un document importé. */
+a.citation,
+button.citation {
+  text-decoration: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+button.citation-bouton {
+  border: none;
+  appearance: none;
+}
+
+a.citation:hover,
+button.citation-bouton:hover {
+  background: #dbe8ff;
+  text-decoration: underline;
+}
