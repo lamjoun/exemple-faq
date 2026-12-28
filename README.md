@@ -7,6 +7,8 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 
 > **Version 0.2.1** (page et agent) · Dépôt privé · **47 tests** pytest · build Next.js OK
 > Brique consommée par copie dans `page/chat/` (aucune dépendance npm interne).
+> Deux interfaces sur le même agent : **`/`** (`Discussion` de la brique) et
+> **`/assistant-ui`** (démo optionnelle assistant-ui).
 
 ## Sommaire
 
@@ -18,7 +20,9 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 - [Prérequis](#prérequis)
 - [Installation et lancement](#installation-et-lancement)
 - [Guide d'utilisation](#guide-dutilisation)
+- [Page `/assistant-ui` (démo assistant-ui)](#page-assistant-ui-démo-assistant-ui)
 - [Configuration](#configuration)
+- [Changer les ports](#changer-les-ports)
 - [API du serveur](#api-du-serveur)
 - [Garde-fous et limites](#garde-fous-et-limites)
 - [Données et persistance](#données-et-persistance)
@@ -44,7 +48,11 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 - **Agent Google ADK + LiteLLM + DeepSeek** avec trois outils : `chercher_faq`,
   `chercher_documents`, `lister_sources`.
 - **Réponses citées** `[Nom de la source]` et mises en forme dans le chat (citations en
-  pastilles, gras, listes).
+  **pastilles cliquables** : un site ouvre son URL dans un nouvel onglet, un document
+  importé le sélectionne dans le panneau Sources ; gras, listes).
+- **Deux interfaces sur le même agent** : `/` (`Discussion` de la brique) et
+  `/assistant-ui` (démo optionnelle assistant-ui : mêmes sources, mêmes citations, plus
+  les actions **Copier** et **Régénérer**).
 - **Le chat passe par la route Next `creerRoute`** (`/api/agent/api`) : le navigateur
   n'appelle jamais l'agent AG-UI en direct.
 - **Persistance locale** dans `data/etat.json`, hors Git.
@@ -59,7 +67,7 @@ documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "14px"}, "flowchart": {"diagramPadding": 12, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10, "wrappingWidth": 240}}}%%
 flowchart TB
-    NAV["<b>Navigateur</b><br/>page.tsx : Discussion<br/>+ PanneauSources<br/>page/chat : brique-chat (copie)<br/>sources.tsx : URL · import · ×"]
+    NAV["<b>Navigateur</b><br/>/ : page.tsx : Discussion (page/chat : brique)<br/>/assistant-ui : assistant-ui/page.tsx<br/>+ PanneauSources · rendu.tsx · sources.tsx"]
     ROUTE["<b>Next.js :3000</b><br/>/api/agent/[moteur] · creerRoute"]
     AGUI["<b>Agent FastAPI :8080</b><br/>/invocations/api · AG-UI · SSE"]
     ADK["Agent ADK<br/>deepseek-flash + LiteLLM"]
@@ -114,6 +122,10 @@ flowchart TB
 ```
 
 ## Fonctionnement du chat
+
+Les deux pages (`/` avec `Discussion` et `/assistant-ui` avec assistant-ui) suivent le même
+cycle, partagent la même route Next `/api/agent/api` (`creerRoute`) et le même panneau
+Sources.
 
 1. **Sélection de source** : si un site **ou un document importé** est sélectionné dans le
    panneau, la page préfixe le message par `(Source : <nom de la source>)` grâce à
@@ -189,6 +201,7 @@ courts, c'est rapide, déterministe, gratuit et testable hors ligne.
 ```text
 exemple-faq/
 ├── README.md
+├── EXPLOITATION.md     commandes complètes (lancement, arrêt des processus, ports, recette)
 ├── requirements.txt
 ├── .gitignore
 ├── .gitattributes
@@ -204,10 +217,14 @@ exemple-faq/
 │   ├── tsconfig.json
 │   ├── .env.example
 │   ├── app/
-│   │   ├── page.tsx        Discussion + PanneauSources + suggestions + rendu des citations
+│   │   ├── page.tsx        page / : Discussion + PanneauSources + suggestions
+│   │   ├── rendu.tsx       rendu des citations (pastilles cliquables), partagé par / et /assistant-ui
+│   │   ├── assistant-ui/   page /assistant-ui (démo assistant-ui)
+│   │   │   ├── page.tsx    Thread/Message/Composer/ActionBar + useAgUiRuntime + HttpAgent
+│   │   │   └── assistant-ui.css   styles aui-*
 │   │   ├── sources.tsx     panneau Sources (sites, ajout d'URL, documents)
 │   │   ├── api.ts          appels à l'API des sources (NEXT_PUBLIC_AGENT_URL)
-│   │   ├── globals.css     styles de la page et du panneau Sources
+│   │   ├── globals.css     styles de la page, du panneau Sources et des citations
 │   │   ├── layout.tsx      métadonnées et lang="fr"
 │   │   ├── icon.svg        icône de l'application
 │   │   ├── favicon.ico
@@ -272,7 +289,10 @@ AGENT_URL=http://127.0.0.1:8080/invocations
 NEXT_PUBLIC_AGENT_URL=http://127.0.0.1:8080
 ```
 
-Ouvrir **http://localhost:3000**.
+Ouvrir **http://localhost:3000**. Les deux pages sont servies par le même serveur Next :
+
+- **http://localhost:3000/** → `Discussion` (brique `brique-chat`) ;
+- **http://localhost:3000/assistant-ui** → démo assistant-ui (mêmes sources, même agent).
 
 > `DEEPSEEK_API_KEY` reste dans l'environnement de l'agent : la page n'en a pas besoin.
 > `AGENT_URL` sert à la route Next `creerRoute` (côté serveur) ; `NEXT_PUBLIC_AGENT_URL`
@@ -284,7 +304,19 @@ Ouvrir **http://localhost:3000**.
 |---|---|
 | 1 — agent | `cd exemple-faq; $env:DEEPSEEK_API_KEY="sk-..."; python agent\serveur.py` |
 | 2 — page | `cd exemple-faq\page; npm run dev` |
-| Navigateur | http://localhost:3000 |
+| Navigateur | http://localhost:3000/ et http://localhost:3000/assistant-ui |
+
+### Arrêter les processus
+
+```powershell
+# Voir ce qui écoute sur 3000 et 8080, puis tout arrêter d'un coup
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+  Where-Object { $_.LocalPort -in 3000,8080 } |
+  ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+```
+
+Détail (arrêt en deux temps, réinitialisation des données, recette complète) :
+[`EXPLOITATION.md`](EXPLOITATION.md).
 
 ## Guide d'utilisation
 
@@ -309,7 +341,23 @@ Ouvrir **http://localhost:3000**.
 - **Champ libre** : poser n'importe quelle question puis **Demander**.
 - **Arrêter** : annule la réponse en cours (le flux est interrompu côté route Next).
 - **Recommencer** : vide le fil et revient à l'écran d'accueil.
-- **Réponses** : streamées en direct, avec citations en pastilles.
+- **Réponses** : streamées en direct, avec citations en **pastilles cliquables** (site →
+  URL dans un nouvel onglet ; document importé → sélection dans le panneau Sources).
+
+### Page `/assistant-ui` (démo assistant-ui)
+
+Même panneau Sources, mêmes suggestions, mêmes citations et même bouton **Arrêter** que
+`/` ; l'interface est construite avec les composants natifs **assistant-ui**
+(`ThreadPrimitive`, `MessagePrimitive`, `ComposerPrimitive`, `ActionBarPrimitive`) branchés
+sur `useAgUiRuntime` + `HttpAgent({ url: "/api/agent/api" })`.
+
+- **Copier** : sous chaque réponse, copie le texte dans le presse-papiers (retour visuel
+  « Copié »).
+- **Régénérer** : sur la dernière réponse, supprime le dernier échange (réponse + question)
+  et réenvoie la question pour obtenir une nouvelle réponse. (Le `Reload` standard
+  d'assistant-ui n'est pas utilisé : il rejoue la même question avec le même id de
+  message, que le backend `ag_ui_adk` ignore.)
+- **Citations cliquables**, **Arrêter** et **erreurs** : identiques à `/`.
 
 ### Parcours de test conseillé
 
@@ -326,6 +374,8 @@ Ouvrir **http://localhost:3000**.
 4. Tester les erreurs : ajouter `http://127.0.0.1:8080/ping` (adresse interne refusée) ou
    deux fois la même URL (doublon refusé).
 5. Supprimer le site ajouté et les documents avec **×** : retour à 5 sites et 0 document.
+6. Comparer avec **http://localhost:3000/assistant-ui** : poser la même question, vérifier
+   les **pastilles cliquables**, **Copier**, **Régénérer** (mono et multi-tours), **Arrêter**.
 
 ## Configuration
 
@@ -347,6 +397,18 @@ Ouvrir **http://localhost:3000**.
 | `NEXT_PUBLIC_AGENT_URL` | `http://127.0.0.1:8080` | base appelée par le navigateur pour `/sites`, `/documents`, `/sources` |
 
 Après modification de `NEXT_PUBLIC_AGENT_URL`, relancer `npm run dev` (ou reconstruire).
+
+## Changer les ports
+
+| Élément | Où c'est défini | Défaut | Comment changer |
+|---|---|---|---|
+| Port de l'agent | variable `AGENT_PORT` lue dans `agent\serveur.py` (`uvicorn.run`) | `8080` | `$env:AGENT_PORT = "8090"` avant `python agent\serveur.py` (ou modifier le défaut dans `serveur.py`) |
+| Port de la page Next | script `dev` de `page\package.json` : `"dev": "next dev -p 3000"` | `3000` | modifier `-p 3000` en `-p 3001` dans `package.json`, ou lancer `npx next dev -p 3001` |
+| URL de l'agent côté page | `page\.env.local` : `AGENT_URL`, `NEXT_PUBLIC_AGENT_URL` | `http://127.0.0.1:8080/...` | si le port agent change : `AGENT_URL=http://127.0.0.1:8090/invocations` et `NEXT_PUBLIC_AGENT_URL=http://127.0.0.1:8090`, puis relancer la page |
+| CORS de l'agent | `allow_origins` dans `agent\serveur.py` | `localhost`/`127.0.0.1` sur `3000` et `3001` | si la page tourne sur un autre port, ajouter `http://localhost:<port>` et `http://127.0.0.1:<port>`, puis relancer l'agent |
+
+Après un changement de port, adapter aussi les commandes d'arrêt (`-in 3000,8080`) au
+nouveau couple de ports. Recette complète et exemples : [`EXPLOITATION.md`](EXPLOITATION.md) §18.
 
 ## API du serveur
 
@@ -438,7 +500,8 @@ npm run dev            # serveur de développement, port 3000
 |---|---|---|
 | Le panneau affiche « Serveur documentaire injoignable (http://127.0.0.1:8080) » | agent arrêté ou `NEXT_PUBLIC_AGENT_URL` incorrect | lancer `python agent\serveur.py`, vérifier `GET /ping`, relancer `npm run dev` après modification de `.env.local` |
 | Le chat répond `502 agent injoignable` ou « je n'arrive pas à répondre » | agent arrêté ou `AGENT_URL` incorrecte | vérifier `AGENT_URL=http://127.0.0.1:8080/invocations` (sans `/api` à la fin) |
-| Erreur CORS dans la console du navigateur | page servie sur un autre port que 3000/3001 | lancer `npm run dev` (port 3000) ou ajouter l'origine dans `serveur.py` |
+| Erreur CORS dans la console du navigateur | page servie sur un autre port que 3000/3001 | lancer `npm run dev` (port 3000) ou ajouter l'origine dans `allow_origins` de `serveur.py` (voir « Changer les ports ») |
+| **Régénérer** ne relance pas la réponse | `ActionBarPrimitive.Reload` rejoue le même id de message, ignoré par `ag_ui_adk` (flux vide) | le bouton custom supprime le dernier échange et réenvoie la question (nouvel id) — comportement normal de la page |
 | L'agent démarre mais ne répond pas | `DEEPSEEK_API_KEY` absente ou invalide | relancer l'agent avec `$env:DEEPSEEK_API_KEY="sk-..."` |
 | « Le site a répondu avec le code HTTP 403/404 » | site protégé ou inexistant | essayer une autre page FAQ publique |
 | « La page ne contient pas de texte exploitable » | page rendue uniquement en JavaScript ou composée de liens/scripts | essayer une page HTML statique avec le contenu dans `<main>` ou `<article>` |
@@ -465,6 +528,10 @@ Copy-Item -Recurse -Force ..\brique-chat\src page\chat
 
 - Ne pas modifier `page/chat/` directement : les corrections vont dans `brique-chat`, puis
   sont recopiées.
+- La page `/assistant-ui` **n'utilise pas** `page/chat/` pour l'interface : elle branche
+  assistant-ui sur la même route `creerRoute` (`/api/agent/api`) et le même agent ; le
+  rendu des citations est partagé via `page/app/rendu.tsx`. Le code de `brique-chat` reste
+  inchangé (seul son README documente l'option assistant-ui).
 
 ## Versions et suite
 
@@ -474,22 +541,24 @@ Copy-Item -Recurse -Force ..\brique-chat\src page\chat
 | v0.2.0 | agent ADK + BM25 + 5 FAQ + ajout de sites par URL + documents PDF/DOCX/TXT + réponses citées + panneau Sources + route Next `creerRoute` + persistance `data/etat.json` + 44 tests + README complet |
 | v0.1.0 | première version : agent ADK minimal, page Next pointant en direct sur l'agent, sans ajout de site ni document |
 
-**Spike assistant-ui (branche `spike/assistant-ui`)** — testé et validé le 27/12/2026.
-assistant-ui se plugge avec succès sur le même client AG-UI et la même route `creerRoute`.
-La page `/assistant-ui` utilise les composants natifs (`AssistantRuntimeProvider`,
-`ThreadPrimitive`, `MessagePrimitive`, `ComposerPrimitive`, `ActionBarPrimitive`) branchés
-sur `useAgUiRuntime` + `HttpAgent` pointant sur `/api/agent/api`. `tsc --noEmit` et
-`npm run build` passent.
+**Démo assistant-ui (page `/assistant-ui`, optionnelle)** — spike **concluant** (28/12/2026),
+fusionné dans `main` (merge `b1aaaa6`) aux côtés de `/`. assistant-ui se plugge sur le même
+client AG-UI et la même route `creerRoute`. La page utilise les composants natifs
+(`AssistantRuntimeProvider`, `ThreadPrimitive`, `MessagePrimitive`, `ComposerPrimitive`,
+`ActionBarPrimitive`) branchés sur `useAgUiRuntime` + `HttpAgent` pointant sur
+`/api/agent/api`. `tsc --noEmit` et `npm run build` passent.
 
 - **Page existante** : http://localhost:3000/ (interface `Discussion`, v0.2.1)
-- **Page spike** : http://localhost:3000/assistant-ui (composants assistant-ui)
-- **Fonctionnalité mise en évidence** : la barre d'actions `ActionBarPrimitive` fournit
-  **Copier** et **Régénérer** sur chaque réponse — absents de `Discussion`.
-- **Parité avec `/`** : panneau Sources, suggestions, citations en pastilles (via
-  `page/app/rendu.tsx` partagé), préfixe `(Source : …)`, bouton Arrêter, erreurs.
-- **Dépendances ajoutées** : `@assistant-ui/react`, `@assistant-ui/react-ag-ui`
-  (`@ag-ui/client@1.0.5` reste épinglé ; vérifier `npm ls @ag-ui/client`).
+- **Page démo** : http://localhost:3000/assistant-ui (composants assistant-ui)
+- **Fonctionnalité mise en évidence** : **Copier** (`ActionBarPrimitive.Copy`) et
+  **Régénérer** (bouton custom sur la dernière réponse, car `Reload` rejoue un id déjà
+  traité que `ag_ui_adk` ignore) — absents de `Discussion`.
+- **Parité avec `/`** : panneau Sources, suggestions, citations en pastilles **cliquables**
+  (site → URL dans un nouvel onglet, document → sélection dans le panneau Sources), préfixe
+  `(Source : …)`, bouton Arrêter, erreurs.
+- **Dépendances ajoutées** : `@assistant-ui/react` (`^0.16.0`), `@assistant-ui/react-ag-ui`
+  (`^0.1.21`) ; `@ag-ui/client@1.0.5` reste épinglé (vérifier `npm ls @ag-ui/client`).
 - **Fichiers ajoutés** : `page/app/assistant-ui/page.tsx`, `page/app/assistant-ui/assistant-ui.css`,
   `page/app/rendu.tsx` (extraction de `rendreReponse` de `page.tsx`, importée par `/` et
   `/assistant-ui`).
-- **Verdict** : à consigner dans `PILOTAGE.md` §7 (voir `SPIKE-assistant-ui.md`).
+- **Verdict** : **concluant**, consigné dans `PILOTAGE.md` §7 (détail : `SPIKE-assistant-ui.md`).
