@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Discussion } from "../chat/react/Discussion";
 import { PanneauSources } from "./sources";
+import { rendreReponse, type SourceCitation } from "./rendu";
 import {
   API_AGENT,
   ajouterSite,
@@ -20,60 +21,6 @@ const QUESTIONS_GENERALES = [
   "Comment fonctionne le prélèvement à la source ?",
   "Quel est le montant du dépôt de garantie ?",
 ];
-
-function echapperRegex(texte: string): string {
-  return texte.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function rendreSegment(segment: string, noms: string[], cle: string) {
-  if (noms.length === 0) return segment;
-  const motif = new RegExp(`(${noms.map(echapperRegex).join("|")})`, "g");
-  return segment.split(motif).map((morceau, index) =>
-    noms.includes(morceau) ? (
-      <span key={`${cle}-${index}`} className="citation">
-        {morceau}
-      </span>
-    ) : (
-      morceau
-    ),
-  );
-}
-
-function rendreLigne(ligne: string, noms: string[], index: number) {
-  const jetons = ligne
-    .split(/(\[[^\]\n]{2,120}\]|\*\*[^*\n]{1,200}\*\*)/g)
-    .filter(Boolean);
-  return (
-    <p key={index}>
-      {jetons.map((jeton, i) => {
-        if (jeton.startsWith("[") && jeton.endsWith("]")) {
-          return (
-            <span key={i} className="citation">
-              {jeton.slice(1, -1)}
-            </span>
-          );
-        }
-        if (jeton.startsWith("**") && jeton.endsWith("**")) {
-          return (
-            <strong key={i}>
-              {rendreSegment(jeton.slice(2, -2), noms, `g${i}`)}
-            </strong>
-          );
-        }
-        return (
-          <span key={i}>{rendreSegment(jeton, noms, `t${i}`)}</span>
-        );
-      })}
-    </p>
-  );
-}
-
-function rendreReponse(texte: string, noms: string[]) {
-  return texte
-    .split(/\n+/)
-    .filter((ligne) => ligne.trim())
-    .map((ligne, index) => rendreLigne(ligne, noms, index));
-}
 
 export default function Page() {
   const [sites, setSites] = useState<Site[]>([]);
@@ -167,16 +114,26 @@ export default function Page() {
     [sourceSelectionnee],
   );
 
-  const nomsSources = useMemo(() => {
-    const noms = [
-      ...sites.map((site) => site.nom),
-      ...documents.map((document) => document.nom),
+  const sourcesCitations = useMemo<SourceCitation[]>(() => {
+    const liste: SourceCitation[] = [
+      ...sites.map((site) => ({ nom: site.nom, url: site.url })),
+      ...documents.map((document) => ({
+        nom: document.nom,
+        onClic: () => setSelection(document.id),
+      })),
     ];
-    return Array.from(new Set(noms)).sort((a, b) => b.length - a.length);
+    const vues = new Set<string>();
+    return liste
+      .filter((source) => {
+        if (vues.has(source.nom)) return false;
+        vues.add(source.nom);
+        return true;
+      })
+      .sort((a, b) => b.nom.length - a.nom.length);
   }, [sites, documents]);
   const afficherReponse = useCallback(
-    (texte: string) => rendreReponse(texte, nomsSources),
-    [nomsSources],
+    (texte: string) => rendreReponse(texte, sourcesCitations),
+    [sourcesCitations],
   );
 
   return (
