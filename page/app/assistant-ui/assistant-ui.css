@@ -207,6 +207,10 @@
   overflow-wrap: anywhere;
 }
 
+.aui-reponse:empty {
+  display: none;
+}
+
 .aui-reponse p {
   margin: 0 0 8px;
 }
