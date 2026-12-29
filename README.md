@@ -5,7 +5,7 @@ Exemple complet et évolué qui teste la brique
 **FAQ documentaire** où l'on interroge 5 sites FAQ, des sites ajoutés par URL et des
 documents PDF / DOCX / TXT importés, avec des **réponses citées**.
 
-> **Version 0.2.1** (page et agent) · Dépôt privé · **47 tests** pytest · build Next.js OK
+> **Version 0.2.1** (page et agent) · **47 tests** pytest · build Next.js OK
 > Brique consommée par copie dans `page/chat/` (aucune dépendance npm interne).
 > Deux interfaces sur le même agent : **`/`** (`Discussion` de la brique) et
 > **`/assistant-ui`** (démo optionnelle assistant-ui).
